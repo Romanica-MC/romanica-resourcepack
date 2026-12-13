@@ -1,19 +1,290 @@
-"""Planted-fixture tests for the size-budget report in scripts/validate_packs.py.
+#!/usr/bin/env python3
+"""Planted-fixture tests for scripts/validate_packs.py (stdlib only).
 
-Run with:  python -m unittest discover -s tests
+Every fixture is a temp zip generated here — no binary fixtures committed.
+Run: python -m unittest discover -s tests -v
+
+Spec referenced (checked 2026-12-13):
+- Minecraft Wiki "pack.mcmeta": min_format/max_format are Int or Int Array
+  (scalar = [major, 0] for min; scalar/[major] for max = any minor);
+  supported_formats is Int, Int Array, or {min_inclusive, max_inclusive}
+  and must match the min/max majors. Footnotes: the deprecated
+  pack_format/supported_formats fields must be present when the pack
+  supports old versions (resource pack format < 65) and supported_formats
+  must be absent when it does not.
+  https://minecraft.wiki/w/Pack.mcmeta
+- Minecraft Wiki "Pack format": Java Edition 26.3 resource pack format 97.1.
+  https://minecraft.wiki/w/Pack_format
+- Minecraft Wiki "sounds.json": file lives at assets/<namespace>/sounds.json;
+  sound names are paths under "<namespace>/sounds" without the .ogg
+  extension (namespace defaults to minecraft, "ns:path" overrides);
+  {"name": ..., "type": "event"} names another sound event, not a file.
+  https://minecraft.wiki/w/Sounds.json
 """
-import struct
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
-import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPT = REPO / "scripts" / "validate_packs.py"
-PACK_MCMETA = b'{"pack":{"pack_format":15,"description":"test"}}'
+VALIDATOR = REPO / "scripts" / "validate_packs.py"
+
+OGG = b"OggS\x00\x02" + b"\x00" * 32
+
+
+def valid_pack(**overrides):
+    pack = {
+        "description": "Romanica Texture Pack v2.0.10",
+        "pack_format": 97,
+        "min_format": [46, 0],
+        "max_format": [97, 1],
+        "supported_formats": {"min_inclusive": 46, "max_inclusive": 97},
+    }
+    pack.update(overrides)
+    return {"pack": pack}
+
+
+def run_validator(entries):
+    """entries: dict zip-name -> bytes/str/dict. Returns (rc, stdout)."""
+    with tempfile.TemporaryDirectory() as td:
+        zpath = Path(td) / "pack.zip"
+        with zipfile.ZipFile(zpath, "w") as zf:
+            for name, data in entries.items():
+                if isinstance(data, (dict, list)):
+                    data = json.dumps(data)
+                if isinstance(data, str):
+                    data = data.encode()
+                zf.writestr(name, data)
+        proc = subprocess.run(
+            [sys.executable, str(VALIDATOR), td],
+            capture_output=True, text=True, timeout=60,
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+
+
+def run_validator_loose(loose):
+    """loose: dict relpath -> bytes/str/dict, plus a minimal valid zip so
+    the validator has a zip to check."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        with zipfile.ZipFile(root / "pack.zip", "w") as zf:
+            zf.writestr("pack.mcmeta", json.dumps(valid_pack()))
+        for rel, data in loose.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(data, (dict, list)):
+                data = json.dumps(data)
+            if isinstance(data, str):
+                data = data.encode()
+            p.write_bytes(data)
+        proc = subprocess.run(
+            [sys.executable, str(VALIDATOR), td],
+            capture_output=True, text=True, timeout=60,
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+
+
+class PackMcmetaTests(unittest.TestCase):
+    def assertFailsWith(self, entries, *needles):
+        rc, out = run_validator(entries)
+        self.assertEqual(rc, 1, f"expected exit 1, got {rc}:\n{out}")
+        for n in needles:
+            self.assertIn(n, out)
+
+    def assertPasses(self, entries):
+        rc, out = run_validator(entries)
+        self.assertEqual(rc, 0, f"expected exit 0, got {rc}:\n{out}")
+
+    def test_valid_wiki_consistent_passes(self):
+        self.assertPasses({"pack.mcmeta": valid_pack()})
+
+    def test_valid_scalar_and_single_element_forms_pass(self):
+        # Scalar min = [major, 0]; scalar max = any minor. Supported as
+        # two-element array range.
+        self.assertPasses({"pack.mcmeta": valid_pack(
+            min_format=46, max_format=97, supported_formats=[46, 97])})
+        # Single-element arrays are equivalent to the scalar.
+        self.assertPasses({"pack.mcmeta": valid_pack(
+            min_format=[46], max_format=[97], supported_formats=[46, 97])})
+        # Scalar supported_formats when min/max majors are equal (old-format
+        # support, so the deprecated fields are required and present).
+        self.assertPasses({"pack.mcmeta": valid_pack(
+            min_format=[46, 0], max_format=[46, 1],
+            supported_formats=46, pack_format=46)})
+
+    def test_valid_modern_only_passes_without_deprecated_fields(self):
+        # Min major >= 65: supported_formats must be absent and
+        # pack_format is optional (wiki footnotes, 1.21.9 scheme).
+        modern = {"pack": {"description": "x", "min_format": 88, "max_format": 88}}
+        self.assertPasses({"pack.mcmeta": modern})
+        self.assertPasses({"pack.mcmeta": {"pack": {
+            "description": "x", "min_format": [88], "max_format": [88, 0]}}})
+
+    def test_shipped_shape_fails(self):
+        shipped = {"pack": {
+            "pack_format": 88, "description": "Romanica Texture Pack v2.0.8",
+            "min_format": [46, 0], "max_format": [100, 0]}}
+        self.assertFailsWith({"pack.mcmeta": shipped}, "supported_formats")
+
+    def test_missing_supported_formats_where_required_fails(self):
+        pack = valid_pack()
+        del pack["pack"]["supported_formats"]
+        self.assertFailsWith({"pack.mcmeta": pack}, "supported_formats")
+
+    def test_missing_pack_format_where_required_fails(self):
+        # Min major 46 < 65 supports old versions: pack_format required.
+        pack = valid_pack()
+        del pack["pack"]["pack_format"]
+        self.assertFailsWith({"pack.mcmeta": pack}, "pack_format")
+
+    def test_supported_inconsistent_with_min_max_fails(self):
+        self.assertFailsWith({"pack.mcmeta": valid_pack(
+            supported_formats={"min_inclusive": 46, "max_inclusive": 88})},
+            "supported_formats")
+        self.assertFailsWith({"pack.mcmeta": valid_pack(
+            supported_formats=[47, 97])}, "supported_formats")
+
+    def test_supported_present_when_not_supported_old_fails(self):
+        # Min major >= 65: supported_formats must be absent per wiki.
+        pack = {"pack": {
+            "description": "x", "pack_format": 88,
+            "min_format": 88, "max_format": 88, "supported_formats": 88}}
+        self.assertFailsWith({"pack.mcmeta": pack}, "supported_formats")
+
+    def test_min_greater_than_max_fails(self):
+        self.assertFailsWith({"pack.mcmeta": valid_pack(
+            min_format=[46, 1], max_format=[46, 0],
+            supported_formats=46, pack_format=46)},
+            "min_format", "max_format")
+
+    def test_type_wrong_format_values_fail(self):
+        for bad in ({"min_format": "46"}, {"min_format": [46, "0"]},
+                    {"max_format": "97"}, {"max_format": [97.0, 1]},
+                    {"min_format": True}, {"pack_format": "97"},
+                    {"supported_formats": "46-97"}):
+            with self.subTest(bad=bad):
+                self.assertFailsWith({"pack.mcmeta": valid_pack(**bad)})
+
+    def test_missing_min_or_max_fails(self):
+        pack = valid_pack()
+        del pack["pack"]["min_format"]
+        self.assertFailsWith({"pack.mcmeta": pack}, "min_format")
+        pack = valid_pack()
+        del pack["pack"]["max_format"]
+        self.assertFailsWith({"pack.mcmeta": pack}, "max_format")
+
+    def test_over_promising_ceiling_fails(self):
+        rc, out = run_validator({"pack.mcmeta": valid_pack(
+            max_format=[999, 0],
+            supported_formats={"min_inclusive": 46, "max_inclusive": 999})})
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(
+            any(w in out.lower() for w in
+                ("999", "ceiling", "over-promis", "known")),
+            f"error should name the over-promising ceiling:\n{out}")
+
+
+class SoundTests(unittest.TestCase):
+    def assertFailsWith(self, entries, *needles):
+        rc, out = run_validator(entries)
+        self.assertEqual(rc, 1, f"expected exit 1, got {rc}:\n{out}")
+        for n in needles:
+            self.assertIn(n, out)
+
+    def assertPasses(self, entries):
+        rc, out = run_validator(entries)
+        self.assertEqual(rc, 0, f"expected exit 0, got {rc}:\n{out}")
+
+    def test_missing_ogg_string_form_fails(self):
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["custom/missing"]}},
+        }, "custom/missing")
+
+    def test_missing_ogg_dict_form_fails(self):
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": [{"name": "custom/missing2"}]}},
+        }, "custom/missing2")
+
+    def test_present_oggs_pass(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                "custom/present", {"name": "custom/present2"}]}},
+            "assets/minecraft/sounds/custom/present.ogg": OGG,
+            "assets/minecraft/sounds/custom/present2.ogg": OGG,
+        })
+
+    def test_namespaced_reference_resolves(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["mymod:custom/foo"]}},
+            "assets/mymod/sounds/custom/foo.ogg": OGG,
+        })
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["mymod:custom/foo"]}},
+        }, "custom/foo")
+
+    def test_event_type_entry_is_not_a_file_reference(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "minecraft:entity.zombie.say", "type": "event"}]}},
+        })
+
+    def test_trap_path_fails_even_when_oggs_exist(self):
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds/sounds.json":
+                {"custom.test": {"sounds": ["custom/present"]}},
+            "assets/minecraft/sounds/custom/present.ogg": OGG,
+        }, "assets/minecraft/sounds/sounds.json")
+
+    def test_corrupt_and_empty_ogg_fail(self):
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds/custom/bad.ogg": b"not an ogg",
+        }, "bad.ogg", "OggS")
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds/custom/empty.ogg": b"",
+        }, "empty.ogg", "OggS")
+
+    def test_valid_oggs_without_sounds_json_pass(self):
+        # Mirrors current BASE shape: valid OggS files, no sounds.json.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds/mob/zombie/say1.ogg": OGG,
+            "assets/minecraft/sounds/records/13.ogg": OGG,
+        })
+
+    def test_loose_corrupt_ogg_fails(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/sounds/custom/loose_bad.ogg": b"nope"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("loose_bad.ogg", out)
+        self.assertIn("OggS", out)
+
+    def test_loose_valid_ogg_passes(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/sounds/custom/loose_ok.ogg": OGG})
+        self.assertEqual(rc, 0, out)
+
+
+# --- Size-budget report tests (issue #7 / PR #11) ---
+import struct
+import zlib
+
+PACK_MCMETA = json.dumps(valid_pack()).encode()
 
 
 def make_png(w, h, rgb):
@@ -27,15 +298,18 @@ def make_png(w, h, rgb):
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+
 def write_zip(path, entries):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in entries:
             zf.writestr(name, data)
 
 
-def run_validator(root):
-    return subprocess.run([sys.executable, str(SCRIPT), str(root)],
+
+def run_validator_dir(root):
+    return subprocess.run([sys.executable, str(VALIDATOR), str(root)],
                           capture_output=True, text=True)
+
 
 
 class SizeBudgetReportTest(unittest.TestCase):
@@ -58,7 +332,7 @@ class SizeBudgetReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             zpath = Path(td) / "fixture.zip"
             write_zip(zpath, entries)
-            result = run_validator(td)
+            result = run_validator_dir(td)
             infos = {i.filename: i for i in zipfile.ZipFile(zpath).infolist()}
 
         out = result.stdout
@@ -90,6 +364,7 @@ class SizeBudgetReportTest(unittest.TestCase):
         self.assertIn("largest entries by compressed size:", out)
 
 
+
 class ErrorBehaviourUnchangedTest(unittest.TestCase):
     def test_bad_signature_and_short_png(self):
         entries = [
@@ -99,7 +374,7 @@ class ErrorBehaviourUnchangedTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as td:
             write_zip(Path(td) / "bad.zip", entries)
-            result = run_validator(td)
+            result = run_validator_dir(td)
         self.assertEqual(result.returncode, 1)
         self.assertIn("ERROR:", result.stdout)
         self.assertIn("bad.png", result.stdout)
@@ -109,9 +384,10 @@ class ErrorBehaviourUnchangedTest(unittest.TestCase):
     def test_missing_pack_mcmeta(self):
         with tempfile.TemporaryDirectory() as td:
             write_zip(Path(td) / "nopack.zip", [("a.png", make_png(8, 8, (1, 2, 3)))])
-            result = run_validator(td)
+            result = run_validator_dir(td)
         self.assertEqual(result.returncode, 1)
         self.assertIn("no pack.mcmeta at the zip root", result.stdout)
+
 
 
 if __name__ == "__main__":
