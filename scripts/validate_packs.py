@@ -6,32 +6,28 @@
 Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .json / .mcmeta parses as JSON
   - each .png starts with the PNG signature
-  - each zip has pack.mcmeta at its root
-Per-zip pack checks:
-  - pack.mcmeta: pack_format/min_format/max_format are checked for presence and
-    parseability, the ranges are checked for consistency, supported_formats is
-    required when min_format < 65 (26.3 rejects the pack otherwise), max_format
-    over-promises and a min_format below the pack's own feature floor are flagged
-  - assets/minecraft/sounds.json: every referenced .ogg exists in the zip; a
-    sounds.json under assets/minecraft/sounds/ is flagged (wrong path)
-Reports (never errors):
-  - duplicate PNG contents per zip, with the byte savings
-  - the 20 largest entries and every PNG with a dimension >= 1024 px
-Then prints a size report. Exits 1 on any error, and also when it found no zip to check,
-so a broken checkout can't pass by checking nothing.
-
-Warning-vs-error policy (hard failures are things the game rejects or silently ignores):
-  - ERROR: unparseable/missing min_format or max_format, min_format > max_format,
-    pack_format outside the min/max range, an inconsistent supported_formats,
-    a dangling sounds.json ogg reference, sounds.json in the wrong directory.
-  - WARNING: missing supported_formats while min_format < 65, supported_formats
-    present while min_format >= 65, max_format far above pack_format (over-promise),
-    min_format below a feature floor detected from the pack's own paths, duplicate
-    PNGs, oversize entries.
-  missing supported_formats stays a warning until the BASE pack metadata change
-  lands (resourcepack.zip is owned by a parallel session); it then becomes an error.
+  - each .ogg starts with the OggS capture pattern
+  - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
+    sane (min/max/supported format majors consistent, not min > max, no
+    over-promising ceiling past the known format) per the Minecraft Wiki
+    "pack.mcmeta" spec: min_format/max_format are Int or Int Array (scalar
+    min = [major, 0]; scalar/[major] max = any minor), supported_formats is
+    Int, Int Array or {min_inclusive, max_inclusive} matching the min/max
+    majors, and the deprecated pack_format/supported_formats fields are
+    required when the pack supports old resource formats (< 65) and
+    supported_formats must be absent when it does not.
+    https://minecraft.wiki/w/Pack.mcmeta
+  - sounds.json sits at assets/<namespace>/sounds.json (not the ignored
+    assets/<namespace>/sounds/sounds.json) and every file it references
+    resolves to an .ogg in the same pack, per the Wiki "sounds.json" spec.
+    https://minecraft.wiki/w/Sounds.json
+Then prints a size report plus a per-zip size-budget report: exact-content
+duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
+the largest entries. The budget is report-only — it never affects the exit code
+and nothing is dropped based on it; it is the measured baseline later drop PRs
+cite. Exits 1 on any error, and also when it found no zip to check, so a broken
+checkout can't pass by checking nothing.
 """
-import collections
 import hashlib
 import json
 import os
@@ -40,32 +36,34 @@ import sys
 import zipfile
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+OGG_SIGNATURE = b"OggS"
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
-
-# A resource pack format below 65 (1.21.9) means the pack also supports clients from
-# before min_format/max_format existed, so the legacy fields are mandatory. 26.3
-# rejects a pack that declares such a range without supported_formats.
-LEGACY_FORMAT_CUTOFF = 65
-
-# Paths that only exist in newer formats; used to catch a min_format below what the
-# pack actually contains. Conservative on purpose: only unambiguous directory changes.
-FEATURE_FLOORS = (
-    ("assets/minecraft/items/", 46, "1.21.4 item definitions"),
-    ("assets/minecraft/equipment/", 42, "1.21.2 equipment layers"),
-    ("assets/minecraft/textures/gui/sprites/", 18, "1.20.2 GUI sprites"),
-    ("assets/minecraft/atlases/", 12, "1.19.3 atlases"),
-)
-
-# Flag max_format claims this many format bumps beyond the format the pack is built
-# for (100 vs 88 passes; the old 999 would not).
-MAX_OVER_PROMISE = 20
-
 OVERSIZE_PX = 1024
-TOP_ENTRIES = 20
+PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
+TOP_ENTRIES = 10
+
+# Highest resource pack format known to exist: Java Edition 26.3 is format
+# 97.1 (Minecraft Wiki, "Pack format"). A max_format past this ceiling
+# over-promises compatibility with versions nobody has tested against.
+# Bump together with the pack's target Minecraft version.
+KNOWN_MAX_MAJOR = 97
+KNOWN_MAX_MINOR = 1
+# Resource pack formats below this are the "old" scheme in the wiki
+# footnotes: packs whose min_format major is below it must carry the
+# deprecated pack_format/supported_formats fields for old clients.
+OLD_FORMAT_MAX_MAJOR = 65
+ANY_MINOR = 0x7FFFFFFF  # wiki: scalar/[major] max_format means any minor
+
+# Asset type -> (minimum pack format major that understands it, why). What the
+# pack actually ships can require a newer format than min_format advertises.
+FEATURE_FLOORS = (
+    ("assets/minecraft/items/", 46, "items/ item definitions (1.21.4)"),
+    ("assets/minecraft/equipment/", 42, "equipment/ (1.21.2)"),
+    ("assets/minecraft/atlases/", 22, "atlases/ (1.19.3)"),
+)
 
 errors = []
 warnings = []
-reports = []
 
 
 def check_entry(where: str, name: str, data: bytes) -> None:
@@ -81,227 +79,349 @@ def check_entry(where: str, name: str, data: bytes) -> None:
     elif lower.endswith(".png"):
         if not data.startswith(PNG_SIGNATURE):
             errors.append(f"{where}: {name}: not a PNG (bad signature)")
+    elif lower.endswith(".ogg"):
+        if not data.startswith(OGG_SIGNATURE):
+            errors.append(f"{where}: {name}: not an Ogg file (missing OggS header)")
 
 
-def png_size(data: bytes) -> tuple[int, int] | None:
-    # IHDR is the first chunk: 8-byte signature, 4-byte length, "IHDR", then w/h.
-    if not data.startswith(PNG_SIGNATURE) or len(data) < 24:
+def _is_int(value) -> bool:
+    return type(value) is int  # bool is an int subclass; it is not a format
+
+
+def _parse_json(data: bytes):
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None  # already reported by check_entry
+
+
+def _norm_format(where: str, field: str, value, is_max: bool):
+    """(major, minor, explicit_minor) or None (error already recorded)."""
+    shape = f"pack.{field} must be an integer or [major, minor] integer array"
+    if _is_int(value):
+        if value < 1:
+            errors.append(f"{where}: {shape}, got {value!r}")
+            return None
+        return (value, ANY_MINOR if is_max else 0, False)
+    if isinstance(value, list):
+        if not (1 <= len(value) <= 2) or any(
+                not _is_int(v) or v < (1 if i == 0 else 0)
+                for i, v in enumerate(value)):
+            errors.append(f"{where}: {shape}, got {value!r}")
+            return None
+        if len(value) == 1:
+            return (value[0], ANY_MINOR if is_max else 0, False)
+        return (value[0], value[1], True)
+    errors.append(f"{where}: {shape}, got {value!r}")
+    return None
+
+
+def _norm_supported(where: str, value):
+    """(min_major, max_major) or None (error already recorded)."""
+    shape = ("pack.supported_formats must be an integer, a [min, max] "
+             "integer array, or {\"min_inclusive\": ..., \"max_inclusive\": ...}")
+    if _is_int(value):
+        if value < 1:
+            errors.append(f"{where}: {shape}, got {value!r}")
+            return None
+        return (value, value)
+    if isinstance(value, list):
+        if not (1 <= len(value) <= 2) or any(
+                not _is_int(v) or v < 1 for v in value):
+            errors.append(f"{where}: {shape}, got {value!r}")
+            return None
+        return (value[0], value[-1])
+    if isinstance(value, dict):
+        lo, hi = value.get("min_inclusive"), value.get("max_inclusive")
+        if not (_is_int(lo) and _is_int(hi)) or lo < 1 or hi < 1:
+            errors.append(f"{where}: {shape}, got {value!r}")
+            return None
+        return (lo, hi)
+    errors.append(f"{where}: {shape}, got {value!r}")
+    return None
+
+
+def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
+    parsed = _parse_json(data)
+    if parsed is None:
+        return
+    pack = parsed.get("pack") if isinstance(parsed, dict) else None
+    if not isinstance(pack, dict):
+        errors.append(f"{where}: pack.mcmeta: root object must contain a 'pack' object")
+        return
+
+    norms = {}
+    for field, is_max in (("min_format", False), ("max_format", True)):
+        if field not in pack:
+            errors.append(f"{where}: pack.mcmeta: pack.{field} is required")
+        else:
+            norms[field] = _norm_format(where, field, pack[field], is_max)
+    lo = norms.get("min_format")
+    hi = norms.get("max_format")
+
+    if lo and hi and lo[:2] > hi[:2]:
+        errors.append(
+            f"{where}: pack.mcmeta: pack.min_format {pack['min_format']!r} is "
+            f"greater than pack.max_format {pack['max_format']!r} (min_format > max_format)")
+    if hi and hi[0] > KNOWN_MAX_MAJOR:
+        errors.append(
+            f"{where}: pack.mcmeta: pack.max_format {pack['max_format']!r} over-promises: "
+            f"exceeds the known resource pack format ceiling {KNOWN_MAX_MAJOR}."
+            f"{KNOWN_MAX_MINOR} (Java Edition 26.3)")
+    elif hi and hi[2] and hi[0] == KNOWN_MAX_MAJOR and hi[1] > KNOWN_MAX_MINOR:
+        errors.append(
+            f"{where}: pack.mcmeta: pack.max_format {pack['max_format']!r} over-promises: "
+            f"exceeds the known resource pack format ceiling {KNOWN_MAX_MAJOR}.{KNOWN_MAX_MINOR} "
+            f"(Java Edition 26.3)")
+    if lo and lo[0] > KNOWN_MAX_MAJOR:
+        errors.append(
+            f"{where}: pack.mcmeta: pack.min_format {pack['min_format']!r} exceeds the known "
+            f"resource pack format ceiling {KNOWN_MAX_MAJOR} (Java Edition 26.3)")
+
+    # Deprecated fields: required only when old formats (< 65) are supported.
+    supports_old = lo[0] < OLD_FORMAT_MAX_MAJOR if lo else None
+    supported = None
+    if "supported_formats" in pack:
+        supported = _norm_supported(where, pack["supported_formats"])
+        if supported and supported[0] > supported[1]:
+            errors.append(
+                f"{where}: pack.mcmeta: pack.supported_formats {pack['supported_formats']!r} "
+                f"has min_inclusive greater than max_inclusive")
+        if supports_old is False:
+            errors.append(
+                f"{where}: pack.mcmeta: pack.supported_formats must be absent when "
+                f"min_format major >= {OLD_FORMAT_MAX_MAJOR} (pack does not support old formats)")
+        if supported and lo and hi and supported != (lo[0], hi[0]):
+            errors.append(
+                f"{where}: pack.mcmeta: pack.supported_formats {pack['supported_formats']!r} "
+                f"is inconsistent with pack.min_format/pack.max_format majors "
+                f"({lo[0]}, {hi[0]}); supported_formats must match the min/max majors")
+    elif supports_old:
+        errors.append(
+            f"{where}: pack.mcmeta: pack.supported_formats is required when min_format "
+            f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
+
+    if "pack_format" in pack:
+        pf = pack["pack_format"]
+        if not _is_int(pf) or pf < 1:
+            errors.append(
+                f"{where}: pack.mcmeta: pack.pack_format must be an integer, got {pf!r}")
+        else:
+            if lo and hi and not (lo[0] <= pf <= hi[0]):
+                errors.append(
+                    f"{where}: pack.mcmeta: pack.pack_format {pf} is outside the "
+                    f"min_format/max_format major range ({lo[0]}, {hi[0]})")
+            if supported and not (supported[0] <= pf <= supported[1]):
+                errors.append(
+                    f"{where}: pack.mcmeta: pack.pack_format {pf} is not contained in "
+                    f"pack.supported_formats {pack['supported_formats']!r}")
+    elif supports_old:
+        errors.append(
+            f"{where}: pack.mcmeta: pack.pack_format is required when min_format "
+            f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
+
+    if lo:
+        floor, why = None, ""
+        for prefix, minimum, reason in FEATURE_FLOORS:
+            if any(name.startswith(prefix) for name in entries) and (
+                    floor is None or minimum > floor):
+                floor, why = minimum, reason
+        if floor is not None and lo[0] < floor:
+            warnings.append(
+                f"{where}: pack.mcmeta: pack.min_format {pack['min_format']!r} is below the "
+                f"pack's feature floor {floor} ({why})")
+
+
+def check_sounds(where: str, entries: dict) -> None:
+    """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    for name in sorted(entries):
+        if name.rsplit("/", 1)[-1].lower() != "sounds.json":
+            continue
+        parts = name.split("/")
+        if not (len(parts) == 3 and parts[0] == "assets" and parts[1]):
+            errors.append(
+                f"{where}: {name}: sounds.json in wrong location — Minecraft only reads "
+                f"assets/<namespace>/sounds.json and ignores this file")
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is None:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(f"{where}: {name}: sounds.json root must be an object")
+            continue
+        for event, definition in parsed.items():
+            if not isinstance(definition, dict):
+                errors.append(
+                    f"{where}: {name}: sounds.json sound event {event!r} must be an object")
+                continue
+            sounds = definition.get("sounds", [])
+            if not isinstance(sounds, list):
+                errors.append(
+                    f"{where}: {name}: sounds.json sound event {event!r}: "
+                    f"'sounds' must be an array")
+                continue
+            for entry in sounds:
+                if isinstance(entry, dict):
+                    if entry.get("type") == "event":
+                        continue  # names another sound event, not a file
+                    ref = entry.get("name")
+                    if not isinstance(ref, str):
+                        errors.append(
+                            f"{where}: {name}: sounds.json sound event {event!r}: "
+                            f"sound entry {entry!r} has no string 'name'")
+                        continue
+                elif isinstance(entry, str):
+                    ref = entry
+                else:
+                    errors.append(
+                        f"{where}: {name}: sounds.json sound event {event!r}: "
+                        f"malformed sound entry {entry!r}")
+                    continue
+                if ":" in ref:
+                    ns, path = ref.split(":", 1)
+                else:
+                    ns, path = "minecraft", ref
+                if path.lower().endswith(".ogg"):
+                    path = path[:-4]
+                expected = f"assets/{ns}/sounds/{path}.ogg"
+                if expected not in entries:
+                    errors.append(
+                        f"{where}: {name}: sounds.json references unresolved sound {ref!r} "
+                        f"(sound event {event!r}) — expected {expected}")
+
+
+def png_dims(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 24 or not data.startswith(PNG_SIGNATURE) or data[12:16] != b"IHDR":
         return None
     return struct.unpack(">II", data[16:24])
 
 
-def as_format(value) -> tuple[int, int] | None:
-    """Normalise a pack_format/min_format/max_format value: int, [major] or
-    [major, minor]. Returns None when it cannot be parsed."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value, 0
-    if (isinstance(value, list) and 1 <= len(value) <= 2
-            and all(isinstance(v, int) and not isinstance(v, bool) for v in value)):
-        return value[0], value[1] if len(value) == 2 else 0
-    return None
-
-
-def format_range(value) -> tuple[int, int] | None:
-    """supported_formats range: int, [lo, hi] or the min/max object."""
-    if isinstance(value, list) and len(value) == 2 and all(isinstance(v, int) for v in value):
-        return value[0], value[1]
-    if isinstance(value, dict):
-        lo, hi = value.get("min_inclusive"), value.get("max_inclusive")
-        if isinstance(lo, int) and isinstance(hi, int):
-            return lo, hi
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value, value
-    return None
-
-
-def check_pack_mcmeta(where: str, data: bytes, names: set[str]) -> None:
+def is_animated_mcmeta(name: str, data: bytes) -> bool:
+    if not name.lower().endswith(".png.mcmeta"):
+        return False
     try:
-        meta = json.loads(data.decode("utf-8-sig"))
+        parsed = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return  # already reported by check_entry
-    pack = meta.get("pack") if isinstance(meta, dict) else None
-    if not isinstance(pack, dict):
-        errors.append(f"{where}: pack.mcmeta: no 'pack' object")
-        return
-
-    parsed = {}
-    for key in ("pack_format", "min_format", "max_format"):
-        if key not in pack:
-            parsed[key] = None
-            continue
-        parsed[key] = as_format(pack[key])
-        if parsed[key] is None:
-            errors.append(f"{where}: pack.mcmeta: {key} is not a format ({pack[key]!r})")
-    pack_fmt, min_fmt, max_fmt = parsed["pack_format"], parsed["min_format"], parsed["max_format"]
-
-    if min_fmt is None or max_fmt is None:
-        errors.append(f"{where}: pack.mcmeta: min_format and max_format are required since 1.21.9")
-    else:
-        if min_fmt[0] > max_fmt[0] or (min_fmt[0] == max_fmt[0] and min_fmt[1] > max_fmt[1]):
-            errors.append(f"{where}: pack.mcmeta: min_format {min_fmt} > max_format {max_fmt}")
-        if pack_fmt is None:
-            if min_fmt[0] < LEGACY_FORMAT_CUTOFF:
-                errors.append(f"{where}: pack.mcmeta: pack_format is required when min_format < {LEGACY_FORMAT_CUTOFF}")
-            else:
-                warnings.append(f"{where}: pack.mcmeta: no pack_format")
-        elif not (min_fmt[0] <= pack_fmt[0] <= max_fmt[0]):
-            errors.append(f"{where}: pack.mcmeta: pack_format {pack_fmt} outside min/max {min_fmt}..{max_fmt}")
-
-        sf = pack.get("supported_formats")
-        if min_fmt[0] < LEGACY_FORMAT_CUTOFF:
-            if sf is None:
-                warnings.append(
-                    f"{where}: pack.mcmeta: missing supported_formats while min_format {min_fmt} < "
-                    f"{LEGACY_FORMAT_CUTOFF} - 26.3 rejects this pack"
-                )
-            else:
-                rng = format_range(sf)
-                if rng is None:
-                    errors.append(f"{where}: pack.mcmeta: supported_formats is not a format range ({sf!r})")
-                else:
-                    if pack_fmt is not None and not (rng[0] <= pack_fmt[0] <= rng[1]):
-                        errors.append(f"{where}: pack.mcmeta: supported_formats {rng} does not contain pack_format {pack_fmt}")
-                    if rng[0] > min_fmt[0] or rng[1] < max_fmt[0]:
-                        errors.append(f"{where}: pack.mcmeta: supported_formats {rng} does not cover min/max {min_fmt}..{max_fmt}")
-        elif sf is not None:
-            warnings.append(f"{where}: pack.mcmeta: supported_formats must be absent when min_format >= {LEGACY_FORMAT_CUTOFF}")
-
-        if pack_fmt is not None and max_fmt[0] > pack_fmt[0] + MAX_OVER_PROMISE:
-            warnings.append(
-                f"{where}: pack.mcmeta: max_format {max_fmt} over-promises against pack_format {pack_fmt}"
-            )
-
-    floor = max((f for prefix, f, _ in FEATURE_FLOORS if any(n.startswith(prefix) for n in names)), default=None)
-    if floor is not None and min_fmt is not None and min_fmt[0] < floor:
-        reason = next(r for prefix, f, r in FEATURE_FLOORS if f == floor and any(n.startswith(prefix) for n in names))
-        warnings.append(
-            f"{where}: pack.mcmeta: min_format {min_fmt} is below the pack's feature floor {floor} ({reason})"
-        )
+        return False
+    return isinstance(parsed, dict) and "animation" in parsed
 
 
-def check_sounds(where: str, name: str, data: bytes, names: set[str]) -> None:
-    try:
-        sounds = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return  # already reported by check_entry
-    if not isinstance(sounds, dict):
-        errors.append(f"{where}: {name}: sounds.json is not an object")
-        return
-    # assets/minecraft/sounds.json -> default namespace minecraft
-    parts = name.split("/")
-    default_ns = parts[1] if len(parts) > 1 and parts[0] == "assets" else "minecraft"
-    event_keys = set()
-    for event in sounds:
-        ns, _, path = event.partition(":")
-        event_keys.add((ns, path) if path else (default_ns, ns))
-    for event, entry in sounds.items():
-        items = entry.get("sounds", []) if isinstance(entry, dict) else []
-        for item in items:
-            if isinstance(item, str):
-                sound_name, is_event = item, False
-            elif isinstance(item, dict):
-                sound_name = item.get("name")
-                is_event = item.get("type") == "event"
-            else:
-                continue
-            if not isinstance(sound_name, str):
-                continue
-            ns, _, path = sound_name.partition(":")
-            if not path:
-                ns, path = default_ns, ns
-            path = path[:-4] if path.endswith(".ogg") else path
-            # A dotted name is a sound event (vanilla events are e.g. block.note_block.harp),
-            # not an ogg path; only path-like names can be resolved against the zip.
-            if is_event or (ns, path) in event_keys or "." in path:
-                continue
-            expected = f"assets/{ns}/sounds/{path}.ogg"
-            if expected not in names:
-                errors.append(f"{where}: {name}: sound '{sound_name}' (event '{event}') has no {expected}")
-
-
-def check_zip(path: str) -> tuple[int, int, int]:
+def check_zip(path: str):
     try:
         zf = zipfile.ZipFile(path)
     except zipfile.BadZipFile as e:
         errors.append(f"{path}: not a zip ({e})")
-        return 0, 0, 0
+        return 0, 0, 0, None
     with zf:
         bad = zf.testzip()
         if bad is not None:
             errors.append(f"{path}: CRC mismatch in {bad}")
-        infos = [i for i in zf.infolist() if not i.is_dir()]
-        names = {i.filename for i in infos}
-        if "pack.mcmeta" not in names:
+        names = [i for i in zf.infolist() if not i.is_dir()]
+        if "pack.mcmeta" not in {i.filename for i in names}:
             errors.append(f"{path}: no pack.mcmeta at the zip root")
-        hashes = collections.defaultdict(list)
-        sizes = []
-        big = []
-        sounds = []
-        for info in infos:
+        entries = {}        # name -> bytes, for the pack.mcmeta/sounds checks
+        budget_entries = []  # (name, compress_size, file_size) for every entry
+        pngs = []            # budget entries + (sha256, dims) for .png entries
+        animated = set()
+        for info in names:
             data = zf.read(info)
+            entries[info.filename] = data
             check_entry(path, info.filename, data)
-            lower = info.filename.lower()
-            if lower.endswith(".png"):
-                hashes[hashlib.sha256(data).hexdigest()].append((info.filename, info.file_size))
-                dims = png_size(data)
-                if dims and max(dims) >= OVERSIZE_PX:
-                    big.append((info.file_size, info.filename, dims))
-            elif lower.endswith("sounds.json"):
-                if info.filename == "assets/minecraft/sounds/sounds.json":
-                    errors.append(f"{path}: {info.filename}: sounds.json must be at assets/minecraft/sounds.json")
-                sounds.append((info.filename, data))
-            if info.filename == "pack.mcmeta":
-                check_pack_mcmeta(path, data, names)
-            sizes.append((info.file_size, info.filename))
-        for name, data in sounds:
-            if name == "assets/minecraft/sounds.json" or (name.startswith("assets/") and name.endswith("/sounds.json") and "/sounds/" not in name):
-                check_sounds(path, name, data, names)
+            budget_entries.append((info.filename, info.compress_size, info.file_size))
+            if info.filename.lower().endswith(".png.mcmeta"):
+                if is_animated_mcmeta(info.filename, data):
+                    animated.add(info.filename[: -len(".mcmeta")])
+            elif info.filename.lower().endswith(".png"):
+                pngs.append((info.filename, info.compress_size, info.file_size,
+                             hashlib.sha256(data).hexdigest(), png_dims(data)))
+        if "pack.mcmeta" in entries:
+            check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
+        check_sounds(path, entries)
+        budget = (budget_entries, pngs, animated)
+        return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
-        dups = {h: v for h, v in hashes.items() if len(v) > 1}
-        if dups:
-            extra = sum(len(v) - 1 for v in dups.values())
-            savings = sum(v[0][1] * (len(v) - 1) for v in dups.values())
-            warnings.append(f"{path}: {len(dups)} duplicate PNG group(s), {extra} redundant copy(ies), {savings:,} bytes naive savings")
-            reports.append(f"duplicate PNGs in {path}: {len(dups)} group(s), {extra} redundant copy(ies), {savings:,} bytes naive savings (not all groups are removable aliases)")
-            for group in sorted(dups.values(), key=lambda v: -v[0][1]):
-                members = ", ".join(n for n, _ in group)
-                reports.append(f"  {group[0][1]:>9,} B x{len(group)}: {members}")
-        for size, name, dims in sorted(big, key=lambda t: -t[0]):
-            reports.append(f"oversize PNG {size:>9,} B {dims[0]}x{dims[1]} {name}")
-        reports.append(f"largest entries in {path}:")
-        for size, name in sorted(sizes, key=lambda t: -t[0])[:TOP_ENTRIES]:
-            reports.append(f"  {size:>9,} B {name}")
-        return len(infos), sum(i.file_size for i in infos), sum(i.compress_size for i in infos)
+
+def print_size_budget(path: str, entries, pngs, animated) -> None:
+    print(f"size budget for {path}:")
+
+    by_hash = {}
+    for png in pngs:
+        by_hash.setdefault(png[3], []).append(png)
+    dup_groups = []
+    for sha, group in by_hash.items():
+        if len(group) < 2:
+            continue
+        group = sorted(group)
+        total = sum(p[1] for p in group)
+        dup_groups.append((total - min(p[1] for p in group), total, sha, group))
+    dup_groups.sort(key=lambda g: (-g[0], g[3][0][0]))
+    extra = sum(len(g[3]) - 1 for g in dup_groups)
+    print(f"  duplicate PNGs: {len(dup_groups)} groups, {extra} extra files, "
+          f"{sum(g[0] for g in dup_groups):,} compressed bytes wasted beyond one copy per group")
+    for waste, total, sha, group in dup_groups:
+        print(f"    x{len(group)} waste {waste:,} compressed bytes "
+              f"({total:,} compressed, sha256 {sha[:12]}): {', '.join(p[0] for p in group)}")
+
+    big = sorted(
+        (p for p in pngs if p[4] and (p[4][0] >= OVERSIZE_PX or p[4][1] >= OVERSIZE_PX)),
+        key=lambda p: (-p[1], p[0]),
+    )
+    static = [p for p in big if p[0] not in animated]
+    anim = [p for p in big if p[0] in animated]
+    print(f"  oversize PNGs (>= {OVERSIZE_PX}px either dimension): {len(big)} files, "
+          f"{sum(p[1] for p in big):,} compressed bytes")
+    print(f"    static: {len(static)} files, {sum(p[1] for p in static):,} compressed bytes")
+    print(f"    animated: {len(anim)} files, {sum(p[1] for p in anim):,} compressed bytes")
+    for name, comp, _size, _sha, (w, h) in big:
+        kind = "animated" if name in animated else "static"
+        print(f"    {w}x{h} {kind} {comp:,} compressed bytes {name}")
+
+    pbr = [e for e in entries if e[0].lower().endswith(PBR_SUFFIXES)]
+    print(f"  PBR maps (_n/_s): {len(pbr)} entries, {sum(e[1] for e in pbr):,} compressed bytes, "
+          f"{sum(e[2] for e in pbr):,} unpacked bytes")
+
+    print("  largest entries by compressed size:")
+    for name, comp, _size in sorted(entries, key=lambda e: (-e[1], e[0]))[:TOP_ENTRIES]:
+        print(f"    {comp:,} compressed bytes {name}")
+
 
 
 def main() -> int:
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     zips = []
     loose = 0
+    loose_entries = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for fn in sorted(filenames):
             path = os.path.join(dirpath, fn)
             if fn.lower().endswith(".zip"):
                 zips.append(path)
-            elif fn.lower().endswith((".json", ".mcmeta", ".png")):
+            elif fn.lower().endswith((".json", ".mcmeta", ".png", ".ogg")):
                 loose += 1
                 with open(path, "rb") as f:
-                    check_entry("tree", os.path.relpath(path, root), f.read())
+                    data = f.read()
+                rel = os.path.relpath(path, root)
+                check_entry("tree", rel, data)
+                loose_entries[rel.replace(os.sep, "/")] = data
+
+    if "pack.mcmeta" in loose_entries:
+        check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
+    check_sounds("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")
 
     print(f"{'pack':<34} {'files':>6} {'zip bytes':>12} {'unpacked':>12}")
     for path in zips:
-        count, unpacked, _ = check_zip(path)
+        count, unpacked, _, budget = check_zip(path)
         print(f"{os.path.relpath(path, root):<34} {count:>6} {os.path.getsize(path):>12,} {unpacked:>12,}")
-    print(f"loose json/mcmeta/png files checked: {loose}")
+        if budget is not None:
+            print_size_budget(os.path.relpath(path, root), *budget)
+    print(f"loose json/mcmeta/png/ogg files checked: {loose}")
 
-    for line in reports:
-        print(line)
     for w in warnings:
         print(f"warning: {w}")
     for e in errors:

@@ -3,3 +3,5 @@ base_pack_original.zip
 verify_pack.zip
 ImperiumMC_TexturePack_v2.0.8_26.2_BASE.zip
 *.tmp.zip
+# EFFECTS pack exists only as a release asset (original + patched 26.3), never committed
+*_EFFECTS.zip
