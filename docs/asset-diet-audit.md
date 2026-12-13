@@ -5,9 +5,10 @@ not the review's snapshot. Nothing was removed from the pack in this change; thi
 plus the drop list at the bottom is the deliverable, ready to apply in `scripts/build_pack.py`
 once the BASE-metadata session lands.
 
-- **Audited artifact:** `resourcepack.zip` — 1,538 entries, 48,726,013 B zipped / 56,083,450 B unpacked, 1,101 PNGs.
+- **Audited artifact:** `resourcepack.zip` v2.0.10 — 1,538 entries, 48,726,033 B zipped / 56,083,503 B unpacked, 1,101 PNGs.
+  (v2.0.10 changed only `pack.mcmeta`; the asset numbers below are identical to v2.0.8.)
 - **Method:** stdlib `zipfile` + SHA-256 per entry, PNG IHDR dimensions, JSON/model/atlas/font
-  reference scan inside the pack, plus the validator reports added in this PR. No external tools.
+  reference scan inside the pack, plus the validator's size-budget report (PR #11). No external tools.
 - **Reproduce:** `python scripts/validate_packs.py .` (duplicate + oversize reports) and the
   scratch audit scripts (`zipfile` only, not committed).
 - Already-done items were verified against the current zip: `pack.credits.txt`, `.packsmc/`,
