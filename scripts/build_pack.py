@@ -13,7 +13,7 @@ import re
 import sys
 import zipfile
 
-DESCRIPTION = "Romanica Texture Pack v2.0.10"
+DESCRIPTION = "Romanica Texture Pack v2.0.11"
 
 # Conversion leftovers from the packsmc.com converter, an unreferenced font backup,
 # and a pre-1.13 path leftover (the modern entity path is end_crystal/).
@@ -30,14 +30,16 @@ DESCRIPTION_RE = re.compile(r'("description"\s*:\s*)"(?:[^"\\]|\\.)*"')
 
 # Honest format range (review pass-1 P1): the pack uses 1.21.4+ items/ definitions
 # and 1.21.2+ equipment/ layers, so a [3,0] floor (1.11) was false advertising and
-# 999 over-promised against future format bumps. Ceiling is 97.1, the 26.3 resource
-# pack format (minecraft.wiki/w/Pack_format resource table; data pack 121.0 is a
-# different numbering). Because the range reaches below resource format 65, the
-# legacy pack_format/supported_formats fields are mandatory for pre-1.21.9 clients
-# (minecraft.wiki/w/Pack.mcmeta) — and a missing supported_formats makes 26.3 reject
-# the pack as incompatible. Derive both from MIN/MAX so they cannot drift.
+# 999 over-promised against future format bumps. Ceiling is 104.0, the 26.4
+# resource pack format (official 26.4 client jar version.json:
+# resource_major 104, resource_minor 0; 26.4.1-rc-1 is also 104.0). 26.3 is
+# 97.1, so it stays inside the same range. Because the range reaches below
+# resource format 65, the legacy pack_format/supported_formats fields are
+# mandatory for pre-1.21.9 clients (minecraft.wiki/w/Pack.mcmeta) — and a
+# missing supported_formats makes 26.3 reject the pack as incompatible. Derive
+# both from MIN/MAX so they cannot drift.
 MIN_FORMAT = [46, 0]   # 1.21.4
-MAX_FORMAT = [97, 1]   # 26.3
+MAX_FORMAT = [104, 0]  # 26.4
 PACK_FORMAT = MIN_FORMAT[0]
 SUPPORTED_FORMATS = [MIN_FORMAT[0], MAX_FORMAT[0]]
 
