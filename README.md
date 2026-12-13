@@ -6,7 +6,7 @@ Custom textures and sounds for the Romanica server (Java, plus Bedrock through G
 
 | File | What it is |
 | --- | --- |
-| `resourcepack.zip` | The Java BASE pack, "Romanica Texture Pack v2.0.8" (`pack_format` 88). This is the pack the server sends. |
+| `resourcepack.zip` | The Java BASE pack, "Romanica Texture Pack v2.0.11" (`min_format` 46 / 1.21.4, `max_format` 104 / 26.4). Source of record; the server serves the release asset (see below). |
 | `resourcepack-format{1,2,3,4,84}.zip` | Legacy per-format variants. They have a `pack.json` but no `pack.mcmeta`, so Minecraft won't load them as they are. `scripts/validate_packs.py` reports this. |
 | `scripts/build_pack.py` | Rebuilds `resourcepack.zip` deterministically: sorted entries, fixed timestamps, no converter leftovers. |
 | `scripts/validate_packs.py` | Checks that every JSON/mcmeta parses, that every PNG has a valid signature, and that every zip has a root `pack.mcmeta`. Prints a size report. CI runs it on every push and PR. |

@@ -42,12 +42,13 @@ OVERSIZE_PX = 1024
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
 TOP_ENTRIES = 10
 
-# Highest resource pack format known to exist: Java Edition 26.3 is format
-# 97.1 (Minecraft Wiki, "Pack format"). A max_format past this ceiling
-# over-promises compatibility with versions nobody has tested against.
-# Bump together with the pack's target Minecraft version.
-KNOWN_MAX_MAJOR = 97
-KNOWN_MAX_MINOR = 1
+# Highest resource pack format known to exist: Java Edition 26.4 is format
+# 104.0 (official 26.4 client.jar version.json: resource_major 104,
+# resource_minor 0; also Minecraft Wiki, "Pack format"). A max_format past
+# this ceiling over-promises compatibility with versions nobody has tested
+# against. Bump together with the pack's target Minecraft version.
+KNOWN_MAX_MAJOR = 104
+KNOWN_MAX_MINOR = 0
 # Resource pack formats below this are the "old" scheme in the wiki
 # footnotes: packs whose min_format major is below it must carry the
 # deprecated pack_format/supported_formats fields for old clients.
@@ -161,16 +162,16 @@ def check_pack_mcmeta(where: str, data: bytes) -> None:
         errors.append(
             f"{where}: pack.mcmeta: pack.max_format {pack['max_format']!r} over-promises: "
             f"exceeds the known resource pack format ceiling {KNOWN_MAX_MAJOR}."
-            f"{KNOWN_MAX_MINOR} (Java Edition 26.3)")
+            f"{KNOWN_MAX_MINOR} (Java Edition 26.4)")
     elif hi and hi[2] and hi[0] == KNOWN_MAX_MAJOR and hi[1] > KNOWN_MAX_MINOR:
         errors.append(
             f"{where}: pack.mcmeta: pack.max_format {pack['max_format']!r} over-promises: "
             f"exceeds the known resource pack format ceiling {KNOWN_MAX_MAJOR}.{KNOWN_MAX_MINOR} "
-            f"(Java Edition 26.3)")
+            f"(Java Edition 26.4)")
     if lo and lo[0] > KNOWN_MAX_MAJOR:
         errors.append(
             f"{where}: pack.mcmeta: pack.min_format {pack['min_format']!r} exceeds the known "
-            f"resource pack format ceiling {KNOWN_MAX_MAJOR} (Java Edition 26.3)")
+            f"resource pack format ceiling {KNOWN_MAX_MAJOR} (Java Edition 26.4)")
 
     # Deprecated fields: required only when old formats (< 65) are supported.
     supports_old = lo[0] < OLD_FORMAT_MAX_MAJOR if lo else None
