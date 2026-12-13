@@ -54,6 +54,14 @@ KNOWN_MAX_MINOR = 1
 OLD_FORMAT_MAX_MAJOR = 65
 ANY_MINOR = 0x7FFFFFFF  # wiki: scalar/[major] max_format means any minor
 
+# Asset type -> (minimum pack format major that understands it, why). What the
+# pack actually ships can require a newer format than min_format advertises.
+FEATURE_FLOORS = (
+    ("assets/minecraft/items/", 46, "items/ item definitions (1.21.4)"),
+    ("assets/minecraft/equipment/", 42, "equipment/ (1.21.2)"),
+    ("assets/minecraft/atlases/", 22, "atlases/ (1.19.3)"),
+)
+
 errors = []
 warnings = []
 
@@ -135,7 +143,7 @@ def _norm_supported(where: str, value):
     return None
 
 
-def check_pack_mcmeta(where: str, data: bytes) -> None:
+def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
     parsed = _parse_json(data)
     if parsed is None:
         return
@@ -213,6 +221,17 @@ def check_pack_mcmeta(where: str, data: bytes) -> None:
         errors.append(
             f"{where}: pack.mcmeta: pack.pack_format is required when min_format "
             f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
+
+    if lo:
+        floor, why = None, ""
+        for prefix, minimum, reason in FEATURE_FLOORS:
+            if any(name.startswith(prefix) for name in entries) and (
+                    floor is None or minimum > floor):
+                floor, why = minimum, reason
+        if floor is not None and lo[0] < floor:
+            warnings.append(
+                f"{where}: pack.mcmeta: pack.min_format {pack['min_format']!r} is below the "
+                f"pack's feature floor {floor} ({why})")
 
 
 def check_sounds(where: str, entries: dict) -> None:
@@ -318,7 +337,7 @@ def check_zip(path: str):
                 pngs.append((info.filename, info.compress_size, info.file_size,
                              hashlib.sha256(data).hexdigest(), png_dims(data)))
         if "pack.mcmeta" in entries:
-            check_pack_mcmeta(path, entries["pack.mcmeta"])
+            check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
         check_sounds(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
@@ -389,7 +408,7 @@ def main() -> int:
                 loose_entries[rel.replace(os.sep, "/")] = data
 
     if "pack.mcmeta" in loose_entries:
-        check_pack_mcmeta("tree", loose_entries["pack.mcmeta"])
+        check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
     check_sounds("tree", loose_entries)
 
     if not zips:

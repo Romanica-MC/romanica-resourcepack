@@ -186,6 +186,24 @@ class PackMcmetaTests(unittest.TestCase):
                 ("999", "ceiling", "over-promis", "known")),
             f"error should name the over-promising ceiling:\n{out}")
 
+    def test_min_format_below_feature_floor_warns(self):
+        # items/ needs 1.21.4 (format 46); min_format 22 advertises 1.19.3.
+        rc, out = run_validator({
+            "pack.mcmeta": valid_pack(
+                min_format=[22, 0], supported_formats=[22, 97], pack_format=46),
+            "assets/minecraft/items/foo.json": {"model": {}},
+        })
+        self.assertEqual(rc, 0, out)
+        self.assertIn("feature floor", out)
+
+    def test_min_format_at_feature_floor_does_not_warn(self):
+        rc, out = run_validator({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/items/foo.json": {"model": {}},
+        })
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("feature floor", out)
+
 
 class SoundTests(unittest.TestCase):
     def assertFailsWith(self, entries, *needles):
