@@ -53,7 +53,10 @@ definitions were added, removed, or modified.
 
 Also updated: `scripts/build_pack.py` (constants/comments),
 `scripts/validate_packs.py` (known ceiling 104.0), and the metadata regression
-test (`tests/test_pack_metadata_264.py`, replaces the 26.3-named test).
+test (`tests/test_pack_metadata.py`, replaces the 26.3-named test).
+
+The same metadata bump landed separately on `main` via PR #18; this branch is
+merged with it, and the shipped zip is byte-identical to `main`'s.
 
 ## Compatibility / conflict review (26.4)
 
@@ -85,7 +88,7 @@ Checked against the official 26.4 client jar assets:
 Commands run locally (Windows, Python 3.11.9):
 
 ```sh
-python -m unittest tests.test_pack_metadata_264 -v   # 4 tests, OK
+python -m unittest tests.test_pack_metadata -v      # 4 tests, OK
 python -m unittest tests.test_validate_packs -v      # 25 tests, OK
 python scripts/validate_packs.py                     # 1 zip, 0 errors, 0 warnings
 ```
