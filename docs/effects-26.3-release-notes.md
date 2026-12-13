@@ -1,5 +1,10 @@
 # Romanica EFFECTS v2.0.2 (Minecraft 26.3) — release notes
 
+**Status: prepared, not published.** The patched zip was built and validated
+locally but is not in this tree and no `effects-v2.0.2` tag/release has been
+cut — release creation is owner-gated. The owner publishes with the exact
+`gh release create` command under "Reproduce / publish" below.
+
 ## Asset
 
 | | |
@@ -124,7 +129,7 @@ high-detail mod set:
 6. No title-screen crash or pack-rejection churn (the smoke 40663424467
    regression), and the FPS/memory numbers per RomanicaLauncher#15 §5.
 
-## Reproduce / publish
+## Reproduce / publish (owner-gated — not yet run)
 
 ```sh
 gh release download textures --repo Romanica-MC/romanica-resourcepack \
