@@ -60,9 +60,12 @@ itself; anything depending on intent is `Owner call`.
   across different paths is expected in a vanilla override pack; only the legacy armor copies
   and a few pre-1.13 renamed items are actually redundant.
 
-## Drop list ready to apply (follow-up PR, after BASE metadata lands)
+## Drop list applied (follow-up PR)
 
-Add to `scripts/build_pack.py` in the follow-up PR (this PR does not touch it):
+Applied to `scripts/build_pack.py` (`DROP_EXACT`) and rebuilt into `resourcepack.zip`
+in the same PR: 1,538 → 1,521 entries, 56,083,505 → 53,329,858 B unpacked (the
+2,753,647 B saving estimated below), 48,726,031 → 45,970,742 B zipped. The list
+is kept as the record of what was applied:
 
 ```python
 DROP_EXACT |= {

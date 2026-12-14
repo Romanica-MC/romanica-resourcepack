@@ -24,6 +24,35 @@ DROP_PREFIXES = (
     "assets/minecraft/textures/entity/endercrystal/",
 )
 
+# Verified redundant entries from docs/asset-diet-audit.md (reference evidence
+# re-checked against the shipped zip; tests/test_asset_diet_drops.py keeps it
+# honest). Do not add paths here without that evidence.
+DROP_EXACT |= {
+    # Legacy painting atlas sheet: per-variant painting textures are the live
+    # format since 1.19 and no JSON/mcmeta references the sheet.
+    "assets/minecraft/textures/painting/paintings_kristoffer_zetterstrand.png",
+    # Legacy armor layers, byte-identical to the live entity/equipment/* copies
+    # (1.21.2+; the pack floor is [46,0] = 1.21.4).
+    "assets/minecraft/textures/models/armor/chainmail_layer_1.png",
+    "assets/minecraft/textures/models/armor/chainmail_layer_2.png",
+    "assets/minecraft/textures/models/armor/diamond_layer_1.png",
+    "assets/minecraft/textures/models/armor/diamond_layer_2.png",
+    "assets/minecraft/textures/models/armor/gold_layer_1.png",
+    "assets/minecraft/textures/models/armor/gold_layer_2.png",
+    "assets/minecraft/textures/models/armor/iron_layer_1.png",
+    "assets/minecraft/textures/models/armor/iron_layer_2.png",
+    "assets/minecraft/textures/models/armor/leather_layer_1.png",
+    "assets/minecraft/textures/models/armor/leather_layer_1_overlay.png",
+    "assets/minecraft/textures/models/armor/leather_layer_2.png",
+    "assets/minecraft/textures/models/armor/netherite_layer_1.png",
+    "assets/minecraft/textures/models/armor/netherite_layer_2.png",
+    # Pre-1.13 renamed item textures: the modern names (pufferfish,
+    # tropical_fish, nether_quartz_ore) ship alongside.
+    "assets/minecraft/textures/item/fish_pufferfish_raw.png",
+    "assets/minecraft/textures/item/fish_clownfish_raw.png",
+    "assets/minecraft/textures/block/quartz_ore.png",
+}
+
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 FILE_MODE = 0o100644
 DESCRIPTION_RE = re.compile(r'("description"\s*:\s*)"(?:[^"\\]|\\.)*"')
