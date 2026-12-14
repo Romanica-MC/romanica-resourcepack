@@ -72,7 +72,7 @@ def fix_mcmeta(raw: bytes) -> bytes:
     out = json.dumps(parsed, indent=2).encode("utf-8")
     check = json.loads(out)["pack"]
     assert check["description"] == DESCRIPTION
-    assert _major(check["min_format"]) <= 97 <= _major(check["max_format"])
+    assert _major(check["min_format"]) <= _major(MAX_FORMAT) <= _major(check["max_format"])
     return out
 
 
