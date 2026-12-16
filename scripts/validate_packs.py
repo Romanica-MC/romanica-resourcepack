@@ -15,7 +15,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     critical chunks, PLTE at most once before IDAT with a length that is a
     multiple of 3 (required for color type 3, forbidden for color types
     0/4), and tRNS at most once before IDAT and forbidden for the alpha
-    color types 4 and 6; chunk ordering (issue #64): the IDAT chunks must
+    color types 4 and 6, and ancillary singletons (issue #73: gAMA, cHRM,
+    iCCP, sBIT, sRGB, bKGD, hIST, pHYs and tIME at most once each, bKGD
+    after PLTE when PLTE is present and before IDAT, hIST after PLTE and
+    before IDAT); chunk ordering (issue #64): the IDAT chunks must
     be consecutive, with no other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
@@ -148,6 +151,13 @@ PNG_ADAM7_PASSES = (
     (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
     (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
 )
+# Ancillary chunk types that may appear at most once per file (PNG
+# specification, chunk multiplicity rules); all other ancillary types
+# (tEXt, zTXt, iTXt, sPLT, ...) may repeat.
+PNG_SINGLETON_CHUNKS = {
+    b"gAMA", b"cHRM", b"iCCP", b"sBIT", b"sRGB",
+    b"bKGD", b"hIST", b"pHYs", b"tIME",
+}
 
 
 def _expected_inflated_len(width, height, bit_depth, color_type, interlace):
@@ -235,12 +245,20 @@ def _png_structure_error(data: bytes):
     sequence, so no other chunk may appear between them; once a non-IDAT
     chunk follows an IDAT, any later IDAT is an error. A chunk after the
     final IDAT does not intervene and is unaffected by this rule.
+
+    Ancillary singletons (issue #73): gAMA, cHRM, iCCP, sBIT, sRGB, bKGD,
+    hIST, pHYs and tIME may appear at most once each; bKGD must precede
+    IDAT and follow PLTE when a PLTE chunk is present (a bKGD seen before
+    any PLTE is an error only once a PLTE does appear), and hIST must
+    follow PLTE and precede IDAT.
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
     pos = len(PNG_SIGNATURE)
     seen_ihdr = seen_idat = seen_iend = seen_plte = seen_trns = False
     idat_gap = None  # (type, offset) of first non-IDAT chunk after an IDAT
+    seen_singletons = set()
+    bkgd_before_plte = None  # offset of a bKGD seen before any PLTE chunk
     plte_entries = 0
     ihdr_fields = None  # (width, height, bit_depth, color_type, interlace)
     idat_parts = []
@@ -293,6 +311,10 @@ def _png_structure_error(data: bytes):
             bit_depth, color_type = ihdr_fields[2], ihdr_fields[3]
             if seen_plte:
                 return "duplicate PLTE chunk (PLTE may appear at most once)"
+            if bkgd_before_plte is not None:
+                return (f"bKGD chunk must appear after PLTE "
+                        f"(bKGD at offset {bkgd_before_plte} precedes PLTE "
+                        f"at offset {pos})")
             if seen_idat:
                 return (f"PLTE chunk must precede IDAT (PLTE at offset {pos} "
                         f"appears after IDAT)")
@@ -337,6 +359,27 @@ def _png_structure_error(data: bytes):
                             f"(expected 1 to {plte_entries} bytes, at most the "
                             f"number of PLTE palette entries)")
             seen_trns = True
+        elif ctype in PNG_SINGLETON_CHUNKS:
+            name = ctype.decode()
+            if ctype in seen_singletons:
+                return (f"duplicate {name} chunk ({name} may appear at "
+                        f"most once)")
+            if ctype == b"bKGD":
+                if seen_idat:
+                    return (f"bKGD chunk must precede IDAT (bKGD at offset "
+                            f"{pos} appears after IDAT)")
+                if not seen_plte:
+                    # Legal only if no PLTE chunk appears later; the PLTE
+                    # branch above rejects it if one does.
+                    bkgd_before_plte = pos
+            elif ctype == b"hIST":
+                if seen_idat:
+                    return (f"hIST chunk must precede IDAT (hIST at offset "
+                            f"{pos} appears after IDAT)")
+                if not seen_plte:
+                    return (f"hIST chunk must appear after PLTE (hIST at "
+                            f"offset {pos} precedes any PLTE chunk)")
+            seen_singletons.add(ctype)
         elif ctype == b"IDAT":
             if idat_gap is not None:
                 return (f"non-consecutive IDAT chunk at offset {pos} "
