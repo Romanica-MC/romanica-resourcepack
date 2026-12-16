@@ -27,6 +27,10 @@ Spec referenced (checked 2026-12-13):
 - Ogg structure (issue #33): page walk with OggS capture pattern per page,
   version byte 0, segment-table lengths within the data, per-page CRC-32
   (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
+- Ogg stream semantics (issue #51, tests/test_ogg_stream_semantics.py):
+  first packet is the >=30-byte Vorbis identification header, BOS only on
+  page one, sequence numbers from 0 incrementing by one, constant serial,
+  continued flag matching the previous page's final segment.
 """
 import json
 import struct
@@ -80,7 +84,7 @@ def make_ogg(*pages):
     return b"".join(pages)
 
 
-OGG = make_ogg_page(b"\x01vorbis fake header payload")
+OGG = make_ogg_page(b"\x01vorbis" + b"\x00" * 23)  # 30-byte Vorbis id header
 
 
 def valid_pack(**overrides):
@@ -560,10 +564,15 @@ class OggStructureTest(unittest.TestCase):
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
-            make_ogg_page(b"first page"), make_ogg_page(b"second page", seq=1)))
+            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(b"second page", header_type=0, seq=1)))
 
     def test_valid_empty_body_page_passes(self):
-        self.assertOggPasses(make_ogg_page(b""))
+        # Empty-body page is valid as a later page; the first page must
+        # still carry the Vorbis identification header (issue #51).
+        self.assertOggPasses(make_ogg(
+            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(b"", header_type=0, seq=1)))
 
     def test_signature_only_fails(self):
         self.assertOggFails(b"OggS", "truncated")
