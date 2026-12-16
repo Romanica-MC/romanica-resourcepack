@@ -68,7 +68,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     Entry 'volume'/'pitch' must be numbers, 'weight' an integer,
     'stream'/'preload' booleans and 'attenuation_distance' a non-zero
     integer within the signed 32-bit range; event-level 'replace' must
-    be a boolean and 'subtitle' a string.
+    be a boolean and 'subtitle' a string. Top-level sound event keys
+    must be valid resource locations ([namespace:]path — namespace
+    [a-z0-9_.-], path [a-z0-9_./-]; issue #97): a key the client can
+    never register is dead configuration that silently never plays.
     https://minecraft.wiki/w/Sounds.json
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
@@ -122,6 +125,9 @@ def _make_ogg_crc_table():
 _OGG_CRC_TABLE = _make_ogg_crc_table()
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
 ENTRY_NAME_RE = re.compile(r"[a-z0-9_.\-/]+")
+# Sound event keys are registered by the client as resource locations:
+# optional namespace ([a-z0-9_.-]+) + path ([a-z0-9_./-]+), issue #97.
+SOUND_EVENT_KEY_RE = re.compile(r"(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+")
 OVERSIZE_PX = 1024
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
 TOP_ENTRIES = 10
@@ -1003,6 +1009,11 @@ def check_sounds(where: str, entries: dict) -> None:
             errors.append(f"{where}: {name}: sounds.json root must be an object")
             continue
         for event, definition in parsed.items():
+            if SOUND_EVENT_KEY_RE.fullmatch(event) is None:
+                errors.append(
+                    f"{where}: {name}: sounds.json sound event {event!r} is "
+                    f"not a valid resource location (expected [namespace:]path "
+                    f"with namespace [a-z0-9_.-] and path [a-z0-9_./-])")
             if not isinstance(definition, dict):
                 errors.append(
                     f"{where}: {name}: sounds.json sound event {event!r} must be an object")
