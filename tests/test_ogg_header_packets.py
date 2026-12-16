@@ -9,7 +9,8 @@ accepts them. Each bad fixture violates one Vorbis header rule from #63
 and must exit 1 once the walker checks packets 2 and 3:
 
   - packet 2 is the comment header (0x03 + "vorbis", >= 7 bytes)
-  - packet 3 is the setup header (0x05 + "vorbis", >= 7 bytes)
+  - packet 3 is the setup header (0x05 + "vorbis", >= 7 bytes; issue
+    #89 later raises this floor to 8 bytes)
   - a stream that ends before packet 3 completes is truncated
 
 Scope is packet presence and the 7-byte type+magic prefixes only;

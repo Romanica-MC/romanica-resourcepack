@@ -26,8 +26,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     and stream-semantically a Vorbis stream (issues #51, #63): the first three
     packets (reassembled across continuation pages) are the Vorbis header
     packets (>=30-byte identification header 0x01 + "vorbis", comment header
-    0x03 + "vorbis", setup header 0x05 + "vorbis"), and a stream ending before
-    the third packet completes is truncated; the identification header's
+    0x03 + "vorbis", setup header 0x05 + "vorbis" at least 8 bytes, so the
+    vorbis_codebook_count byte at offset 7 is present, issue #89), and a stream
+    ending before the third packet completes is truncated; the identification
+    header's
     fixed-offset fields are valid (issue #70: version uint32 LE at offset 7
     is 0, channels at offset 11 and sample rate uint32 LE at offset 12 are
     at least 1, framing bit at offset 29 has its LSB set); BOS only on the
@@ -451,16 +453,21 @@ VORBIS_ID_HEADER_PREFIX = b"\x01vorbis"
 VORBIS_ID_HEADER_LEN = 30  # packet type (1) + "vorbis" (6) + header fields (23)
 VORBIS_COMMENT_HEADER_PREFIX = b"\x03vorbis"
 VORBIS_SETUP_HEADER_PREFIX = b"\x05vorbis"
+# Setup decoding begins by reading the 8-bit vorbis_codebook_count at
+# offset 7 (Vorbis I spec), so a setup packet that ends right after the
+# 7-byte magic cannot be decoded at all (issue #89).
+VORBIS_SETUP_HEADER_LEN = 8  # packet type (1) + "vorbis" (6) + codebook count (1)
 # The three mandatory Vorbis header packets, in order: (prefix, minimum
 # length, ordinal, name, packet-type byte as shown in error messages).
-# Only the type+magic prefix is checked; the comment/setup header bodies
-# need a Vorbis decoder to parse and are out of scope (issue #63).
+# Only the type+magic prefix is checked (plus, for setup, that the byte
+# at offset 7 exists); the comment/setup header bodies need a Vorbis
+# decoder to parse and are out of scope (issues #63, #89).
 VORBIS_HEADER_PACKETS = (
     (VORBIS_ID_HEADER_PREFIX, VORBIS_ID_HEADER_LEN, "first",
      "identification header", "0x01"),
     (VORBIS_COMMENT_HEADER_PREFIX, len(VORBIS_COMMENT_HEADER_PREFIX), "second",
      "comment header", "0x03"),
-    (VORBIS_SETUP_HEADER_PREFIX, len(VORBIS_SETUP_HEADER_PREFIX), "third",
+    (VORBIS_SETUP_HEADER_PREFIX, VORBIS_SETUP_HEADER_LEN, "third",
      "setup header", "0x05"),
 )
 OGG_FLAG_CONTINUED = 0x01
@@ -481,7 +488,10 @@ def _ogg_structure_error(data: bytes):
     continuation pages until a segment below 255 terminates them, must
     begin with the three mandatory Vorbis header packets (identification
     0x01 + "vorbis" at least 30 bytes, comment 0x03 + "vorbis", setup
-    0x05 + "vorbis"); a stream ending before the third packet completes
+    0x05 + "vorbis" at least 8 bytes -- the vorbis_codebook_count byte
+    at offset 7 must be present (issue #89); setup content past that
+    byte is deliberately not checked, as full setup parsing needs a
+    Vorbis decoder); a stream ending before the third packet completes
     is truncated. The identification header's fixed-offset fields are
     checked on the reassembled packet (issue #70): version (uint32 LE
     at offset 7) must be 0, channels (offset 11) and sample rate
