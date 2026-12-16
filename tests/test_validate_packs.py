@@ -41,6 +41,14 @@ Spec referenced (checked 2026-12-13):
 - Ogg structure (issue #33): page walk with OggS capture pattern per page,
   version byte 0, segment-table lengths within the data, per-page CRC-32
   (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
+- PNG texture metadata (issue #37): a .png.mcmeta "animation" object checked
+  against its sibling PNG — width/height/frametime positive ints, effective
+  frame size (wiki defaults: width defaults to the image height if height is
+  defined, or the smaller dimension; height defaults to the image width if
+  width is defined, or the smaller dimension) divides the image, frames are
+  ints or {index, time} objects (missing index defaults to the entry's
+  position, missing time to frametime) with indices in range and times
+  positive ints. https://minecraft.wiki/w/Resource_pack#Texture_animation
 - Ogg stream semantics (issue #51, tests/test_ogg_stream_semantics.py):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
@@ -889,6 +897,168 @@ class OggStructureTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("loose.ogg", out)
         self.assertIn("truncated", out)
+
+
+class PngMcmetaAnimationTest(unittest.TestCase):
+    """Semantically invalid .png.mcmeta animation metadata (issue #37)."""
+
+    PNG = "assets/minecraft/textures/test.png"
+    MCMETA = PNG + ".mcmeta"
+
+    def run_mcmeta(self, mcmeta, png=None):
+        entries = {"pack.mcmeta": valid_pack(), self.MCMETA: mcmeta}
+        if png is not False:
+            entries[self.PNG] = make_png(16, 16, (255, 0, 0)) if png is None else png
+        return run_validator(entries)
+
+    def assertAnimFails(self, mcmeta, *needles, png=None):
+        rc, out = self.run_mcmeta(mcmeta, png=png)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(self.MCMETA, out)
+        self.assertNotIn("Traceback", out)
+        for n in needles:
+            self.assertIn(n, out)
+
+    def assertAnimPasses(self, mcmeta, png=None):
+        rc, out = self.run_mcmeta(mcmeta, png=png)
+        self.assertEqual(rc, 0, out)
+
+    # --- frame indices -------------------------------------------------
+
+    def test_frame_index_out_of_range_int_form_fails(self):
+        self.assertAnimFails({"animation": {"frames": [99]}},
+                             "frames", "out of range")
+
+    def test_frame_index_out_of_range_dict_form_fails(self):
+        self.assertAnimFails({"animation": {"frames": [{"index": 99, "time": 1}]}},
+                             "frames", "out of range")
+
+    def test_frame_index_negative_fails(self):
+        self.assertAnimFails({"animation": {"frames": [-1]}}, "out of range")
+        self.assertAnimFails({"animation": {"frames": [{"index": -1}]}},
+                             "out of range")
+
+    def test_frame_index_uses_width_height_table_count(self):
+        # 32x32 PNG with 16x16 frames has 4 frames (indices 0-3).
+        png = make_png(32, 32, (0, 255, 0))
+        self.assertAnimFails(
+            {"animation": {"width": 16, "height": 16, "frames": [4]}},
+            "out of range", png=png)
+
+    def test_frame_entry_neither_int_nor_object_fails(self):
+        for bad in ("x", 1.5, True, None, [1]):
+            with self.subTest(bad=bad):
+                self.assertAnimFails({"animation": {"frames": [bad]}}, "frames")
+
+    def test_frame_index_wrong_type_fails(self):
+        for bad in ("x", 1.5, True, None):
+            with self.subTest(bad=bad):
+                self.assertAnimFails(
+                    {"animation": {"frames": [{"index": bad}]}}, "index")
+
+    def test_frame_time_wrong_type_or_nonpositive_fails(self):
+        for bad in ("fast", 1.5, True, None, 0, -1):
+            with self.subTest(bad=bad):
+                self.assertAnimFails(
+                    {"animation": {"frames": [{"index": 0, "time": bad}]}},
+                    "time")
+
+    def test_frames_not_array_fails(self):
+        self.assertAnimFails({"animation": {"frames": 5}}, "frames")
+        self.assertAnimFails({"animation": {"frames": "x"}}, "frames")
+
+    # --- width / height --------------------------------------------------
+
+    def test_width_zero_or_noninteger_fails(self):
+        for bad in (0, -1, "16", 16.0, True):
+            with self.subTest(bad=bad):
+                self.assertAnimFails({"animation": {"width": bad}}, "width")
+
+    def test_width_not_dividing_png_fails(self):
+        self.assertAnimFails({"animation": {"width": 5}}, "width", "divide")
+
+    def test_height_zero_or_noninteger_fails(self):
+        for bad in (0, -1, "16", 16.0, True):
+            with self.subTest(bad=bad):
+                self.assertAnimFails({"animation": {"height": bad}}, "height")
+
+    def test_height_not_dividing_png_fails(self):
+        self.assertAnimFails({"animation": {"height": 5}}, "height", "divide")
+
+    # --- frametime / animation shape -------------------------------------
+
+    def test_frametime_zero_negative_or_noninteger_fails(self):
+        for bad in (0, -1, "fast", 1.5, True):
+            with self.subTest(bad=bad):
+                self.assertAnimFails({"animation": {"frametime": bad}},
+                                     "frametime")
+
+    def test_non_object_animation_fails(self):
+        for bad in (5, "x", [], None):
+            with self.subTest(bad=bad):
+                self.assertAnimFails({"animation": bad}, "animation")
+
+    def test_interpolate_nonboolean_fails(self):
+        self.assertAnimFails({"animation": {"interpolate": "yes"}},
+                             "interpolate")
+        self.assertAnimFails({"animation": {"interpolate": 1}}, "interpolate")
+
+    # --- valid shapes ------------------------------------------------------
+
+    def test_valid_wiki_legal_passes(self):
+        # 16x64 vertical strip: 4 square frames of 16x16 (smaller dimension).
+        png = make_png(16, 64, (0, 0, 255))
+        self.assertAnimPasses(
+            {"animation": {"frametime": 2, "interpolate": True,
+                           "frames": [0, 1, {"index": 2, "time": 5}, 3]}},
+            png=png)
+
+    def test_valid_width_height_table_passes(self):
+        png = make_png(32, 32, (0, 255, 0))
+        self.assertAnimPasses(
+            {"animation": {"width": 16, "height": 16,
+                           "frames": [0, 1, 2, 3, {"index": 0, "time": 10}]}},
+            png=png)
+
+    def test_valid_width_only_on_square_png_passes(self):
+        self.assertAnimPasses({"animation": {"width": 8, "frames": [0, 1]}})
+
+    def test_frame_object_missing_index_or_time_passes(self):
+        # Missing index defaults to the entry's position; missing time to
+        # frametime — neither is a failure the client would reject.
+        png = make_png(16, 64, (0, 0, 255))
+        self.assertAnimPasses(
+            {"animation": {"frametime": 3,
+                           "frames": [{"time": 3}, {"index": 2}, {}]}},
+            png=png)
+
+    def test_non_animated_mcmeta_passes(self):
+        self.assertAnimPasses({"texture": {"blur": True}})
+        self.assertAnimPasses({})
+        self.assertAnimPasses({"animation": {}})
+        self.assertAnimPasses({"animation": {"frametime": 1}})
+
+    def test_orphan_mcmeta_still_type_checks_without_sibling(self):
+        # No sibling PNG: dimension/range checks are skipped, not crashed on,
+        # but type checks that need no dimensions still apply.
+        self.assertAnimPasses({"animation": {"frametime": 1, "frames": [0]}},
+                              png=False)
+        self.assertAnimFails({"animation": {"frametime": -1}},
+                             "frametime", png=False)
+
+    def test_loose_bad_mcmeta_fails_and_valid_passes(self):
+        bad = {self.PNG: make_png(16, 16, (255, 0, 0)),
+               self.MCMETA: {"animation": {"frames": [99]}}}
+        rc, out = run_validator_loose(bad)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(self.MCMETA, out)
+
+        good = {self.PNG: make_png(16, 64, (0, 0, 255)),
+                self.MCMETA: {"animation": {
+                    "frametime": 2,
+                    "frames": [0, {"index": 1, "time": 3}]}}}
+        rc, out = run_validator_loose(good)
+        self.assertEqual(rc, 0, out)
 
 
 class EntryNameTest(unittest.TestCase):
