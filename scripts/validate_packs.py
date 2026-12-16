@@ -15,12 +15,14 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
-    and stream-semantically a Vorbis stream (issue #51): first packet (reassembled
-    across continuation pages) is the >=30-byte Vorbis identification header
-    (0x01 + "vorbis"), BOS only on the first page, sequence numbers starting
-    at 0 and incrementing by one, a constant serial per stream, and the
-    continued-packet flag agreeing with whether the previous page ended
-    mid-packet (last segment 255)
+    and stream-semantically a Vorbis stream (issues #51, #63): the first three
+    packets (reassembled across continuation pages) are the Vorbis header
+    packets (>=30-byte identification header 0x01 + "vorbis", comment header
+    0x03 + "vorbis", setup header 0x05 + "vorbis"), and a stream ending before
+    the third packet completes is truncated; BOS only on the first page,
+    sequence numbers starting at 0 and incrementing by one, a constant serial
+    per stream, and the continued-packet flag agreeing with whether the
+    previous page ended mid-packet (last segment 255)
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -276,6 +278,20 @@ def _png_structure_error(data: bytes):
 
 VORBIS_ID_HEADER_PREFIX = b"\x01vorbis"
 VORBIS_ID_HEADER_LEN = 30  # packet type (1) + "vorbis" (6) + header fields (23)
+VORBIS_COMMENT_HEADER_PREFIX = b"\x03vorbis"
+VORBIS_SETUP_HEADER_PREFIX = b"\x05vorbis"
+# The three mandatory Vorbis header packets, in order: (prefix, minimum
+# length, ordinal, name, packet-type byte as shown in error messages).
+# Only the type+magic prefix is checked; the comment/setup header bodies
+# need a Vorbis decoder to parse and are out of scope (issue #63).
+VORBIS_HEADER_PACKETS = (
+    (VORBIS_ID_HEADER_PREFIX, VORBIS_ID_HEADER_LEN, "first",
+     "identification header", "0x01"),
+    (VORBIS_COMMENT_HEADER_PREFIX, len(VORBIS_COMMENT_HEADER_PREFIX), "second",
+     "comment header", "0x03"),
+    (VORBIS_SETUP_HEADER_PREFIX, len(VORBIS_SETUP_HEADER_PREFIX), "third",
+     "setup header", "0x05"),
+)
 OGG_FLAG_CONTINUED = 0x01
 OGG_FLAG_BOS = 0x02
 
@@ -290,13 +306,16 @@ def _ogg_structure_error(data: bytes):
     trailing bytes that do not form a complete page are an error.
     Structural errors are reported before semantic ones on the same page.
 
-    Stream semantics (issue #51): the first packet, reassembled across
-    continuation pages until a segment below 255 terminates it, must be at
-    least the 30-byte Vorbis identification header (0x01 + "vorbis"); BOS
-    (0x02) marks only the first page; sequence numbers start at 0 and
-    increment by one per page; the serial is constant for the stream; the
-    continued-packet flag (0x01) on each page must agree with whether the
-    previous page ended mid-packet (its last segment being 255).
+    Stream semantics (issues #51, #63): packets, reassembled across
+    continuation pages until a segment below 255 terminates them, must
+    begin with the three mandatory Vorbis header packets (identification
+    0x01 + "vorbis" at least 30 bytes, comment 0x03 + "vorbis", setup
+    0x05 + "vorbis"); a stream ending before the third packet completes
+    is truncated. BOS (0x02) marks only the first page; sequence numbers
+    start at 0 and increment by one per page; the serial is constant for
+    the stream; the continued-packet flag (0x01) on each page must agree
+    with whether the previous page ended mid-packet (its last segment
+    being 255).
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
@@ -305,8 +324,8 @@ def _ogg_structure_error(data: bytes):
     first_serial = None
     expected_seq = 0
     prev_ended_mid_packet = False
-    first_packet = bytearray()
-    first_packet_done = False
+    header_packet = bytearray()
+    header_packets_done = 0  # mandatory header packets completed so far (of 3)
     while pos < len(data):
         if len(data) - pos < OGG_PAGE_HEADER_LEN:
             return (f"truncated Ogg page {page} at offset {pos} "
@@ -367,35 +386,54 @@ def _ogg_structure_error(data: bytes):
                     f"in Ogg page {page} at offset {pos}: flag is "
                     f"{'set' if is_continued else 'clear'} but the previous "
                     f"page {'ended mid-packet' if prev_ended_mid_packet else 'did not end mid-packet'}")
-        if not first_packet_done:
+        if header_packets_done < len(VORBIS_HEADER_PACKETS):
             body = data[header_end:page_end]
             offset = 0
             for seg_len in segments:
-                first_packet += body[offset:offset + seg_len]
+                if header_packets_done >= len(VORBIS_HEADER_PACKETS):
+                    break  # remaining packets on this page are audio data
+                header_packet += body[offset:offset + seg_len]
                 offset += seg_len
                 if seg_len < 255:  # segment below 255 terminates the packet
-                    if (len(first_packet) < VORBIS_ID_HEADER_LEN
-                            or not first_packet.startswith(
-                                VORBIS_ID_HEADER_PREFIX)):
-                        return (f"first packet is not the Vorbis "
-                                f"identification header in Ogg page {page} "
+                    prefix, min_len, ordinal, name, type_byte = (
+                        VORBIS_HEADER_PACKETS[header_packets_done])
+                    if (len(header_packet) < min_len
+                            or not header_packet.startswith(prefix)):
+                        return (f"{ordinal} packet is not the Vorbis "
+                                f"{name} in Ogg page {page} "
                                 f"at offset {pos} (packet is "
-                                f"{len(first_packet)} bytes, expected at "
-                                f"least the {VORBIS_ID_HEADER_LEN}-byte "
-                                f"header starting with packet type 0x01 "
+                                f"{len(header_packet)} bytes, expected at "
+                                f"least the {min_len}-byte "
+                                f"header starting with packet type {type_byte} "
                                 f"followed by 'vorbis')")
-                    first_packet_done = True
-                    break
+                    header_packets_done += 1
+                    header_packet = bytearray()
         prev_ended_mid_packet = bool(segments) and segments[-1] == 255
         expected_seq = (expected_seq + 1) & 0xFFFFFFFF
         pos = page_end
         page += 1
     if page == 0:
         return "not an Ogg file (missing OggS header)"
-    if not first_packet_done:
+    if header_packets_done == 0:
         return (f"first packet is shorter than the {VORBIS_ID_HEADER_LEN}-byte "
                 f"Vorbis identification header (incomplete first packet of "
-                f"{len(first_packet)} bytes at end of stream)")
+                f"{len(header_packet)} bytes at end of stream)")
+    if header_packets_done < len(VORBIS_HEADER_PACKETS):
+        _, min_len, ordinal, name, type_byte = (
+            VORBIS_HEADER_PACKETS[header_packets_done])
+        if header_packet:
+            return (f"truncated Vorbis stream: incomplete {ordinal} packet "
+                    f"(Vorbis {name} of {len(header_packet)} bytes at end "
+                    f"of stream, expected at least the {min_len}-byte header "
+                    f"starting with packet type {type_byte} followed by "
+                    f"'vorbis'; a Vorbis stream begins with identification, "
+                    f"comment and setup header packets)")
+        return (f"truncated Vorbis stream: ended after "
+                f"{header_packets_done} complete packet(s), missing "
+                f"{ordinal} packet (Vorbis {name}, expected at least the "
+                f"{min_len}-byte header starting with packet type "
+                f"{type_byte} followed by 'vorbis'; a Vorbis stream begins "
+                f"with identification, comment and setup header packets)")
     return None
 
 
