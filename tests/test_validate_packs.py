@@ -38,6 +38,9 @@ Spec referenced (checked 2026-12-13):
   unknown critical chunks rejected, PLTE at most once before IDAT (length
   a multiple of 3, required for color type 3), tRNS forbidden for the
   alpha color types 4 and 6.
+- PNG IDAT consecutiveness (issue #64, tests/test_png_idat_consecutive.py):
+  no chunk may appear between IDAT chunks (the IDATs are one contiguous
+  sequence); a chunk after the final IDAT is not between IDATs.
 - Ogg structure (issue #33): page walk with OggS capture pattern per page,
   version byte 0, segment-table lengths within the data, per-page CRC-32
   (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
