@@ -56,6 +56,10 @@ Spec referenced (checked 2026-12-13):
 - Vorbis header packets (issue #63, tests/test_ogg_header_packets.py):
   packet 2 is the comment header (0x03 + "vorbis") and packet 3 the setup
   header (0x05 + "vorbis"); a stream ending before packet 3 is truncated.
+- Vorbis identification header fields (issue #70,
+  tests/test_ogg_id_header_fields.py): version (uint32 LE at offset 7)
+  is 0, channels (offset 11) and sample rate (uint32 LE at offset 12)
+  are at least 1, and the framing bit (offset 29) has its LSB set.
 - Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
   paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
   backslash or non-ASCII entry names are unaddressable by the Java client.
@@ -118,9 +122,15 @@ def make_ogg(*pages):
     return b"".join(pages)
 
 
+# 30-byte id header with field-valid values (issue #70: version 0 at
+# offset 7, 2 channels at 11, 44100 Hz sample rate at 12, framing bit
+# set at 29; blocksize byte 0xb8 at 28).
+VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
+             + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
+
 # Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
 OGG = make_ogg(
-    make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+    make_ogg_page(VORBIS_ID),
     make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
     make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
 
@@ -841,7 +851,7 @@ class OggStructureTest(unittest.TestCase):
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
-            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(VORBIS_ID),
             make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
             make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
             make_ogg_page(b"audio packet", header_type=0, seq=3)))
@@ -851,7 +861,7 @@ class OggStructureTest(unittest.TestCase):
         # still carry the Vorbis identification header (issue #51), and
         # the comment/setup header packets must still follow (issue #63).
         self.assertOggPasses(make_ogg(
-            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(VORBIS_ID),
             make_ogg_page(b"", header_type=0, seq=1),
             make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
             make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=3)))
