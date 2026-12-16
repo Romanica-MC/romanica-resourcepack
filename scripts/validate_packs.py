@@ -43,7 +43,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     Int, Int Array or {min_inclusive, max_inclusive} matching the min/max
     majors, and the deprecated pack_format/supported_formats fields are
     required when the pack supports old resource formats (< 65) and
-    supported_formats must be absent when it does not. The overlays
+    supported_formats must be absent when it does not. ``description``
+    is a required text component (String, JSON Array, or JSON Object).
+    The overlays
     section (root ``overlays.entries`` per the wiki; validated in any
     placement) is an array of overlay objects, each requiring a string
     ``directory`` that exists in the pack and a ``min_format`` <=
@@ -814,6 +816,13 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
     if not isinstance(pack, dict):
         errors.append(f"{where}: pack.mcmeta: root object must contain a 'pack' object")
         return
+
+    if "description" not in pack:
+        errors.append(f"{where}: pack.mcmeta: pack.description is required")
+    elif not isinstance(pack["description"], (str, list, dict)):
+        errors.append(
+            f"{where}: pack.mcmeta: pack.description must be a string, "
+            f"array, or object (text component), got {pack['description']!r}")
 
     norms = {}
     for field, is_max in (("min_format", False), ("max_format", True)):
