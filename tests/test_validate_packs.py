@@ -45,6 +45,9 @@ Spec referenced (checked 2026-12-13):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
   continued flag matching the previous page's final segment.
+- Vorbis header packets (issue #63, tests/test_ogg_header_packets.py):
+  packet 2 is the comment header (0x03 + "vorbis") and packet 3 the setup
+  header (0x05 + "vorbis"); a stream ending before packet 3 is truncated.
 - Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
   paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
   backslash or non-ASCII entry names are unaddressable by the Java client.
@@ -107,7 +110,11 @@ def make_ogg(*pages):
     return b"".join(pages)
 
 
-OGG = make_ogg_page(b"\x01vorbis" + b"\x00" * 23)  # 30-byte Vorbis id header
+# Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
+OGG = make_ogg(
+    make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
 
 
 def valid_pack(**overrides):
@@ -821,20 +828,25 @@ class OggStructureTest(unittest.TestCase):
         result = self.run_ogg(data)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_valid_single_page_passes(self):
+    def test_valid_ogg_passes(self):
         self.assertOggPasses(OGG)
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
             make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
-            make_ogg_page(b"second page", header_type=0, seq=1)))
+            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(b"audio packet", header_type=0, seq=3)))
 
     def test_valid_empty_body_page_passes(self):
         # Empty-body page is valid as a later page; the first page must
-        # still carry the Vorbis identification header (issue #51).
+        # still carry the Vorbis identification header (issue #51), and
+        # the comment/setup header packets must still follow (issue #63).
         self.assertOggPasses(make_ogg(
             make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
-            make_ogg_page(b"", header_type=0, seq=1)))
+            make_ogg_page(b"", header_type=0, seq=1),
+            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=3)))
 
     def test_signature_only_fails(self):
         self.assertOggFails(b"OggS", "truncated")

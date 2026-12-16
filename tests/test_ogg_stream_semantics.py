@@ -7,7 +7,10 @@ the current walker in scripts/validate_packs.py accepts them.  Each bad
 fixture violates one Ogg/Vorbis stream-semantics rule from #51 and must
 exit 1 once the walker checks semantics:
 
-  - first packet is the Vorbis identification header (0x01 + "vorbis")
+  - first packet is the Vorbis identification header (0x01 + "vorbis"),
+    second the comment header (0x03 + "vorbis") and third the setup
+    header (0x05 + "vorbis") (issue #63; fixtures carry real header
+    packets after the first so each bad fixture isolates one #51 rule)
   - BOS (header_type 0x02) on the first page only
   - sequence numbers start at 0 and increment by 1 per page
   - serial number constant per logical stream
@@ -31,6 +34,8 @@ VALIDATOR = REPO / "scripts" / "validate_packs.py"
 BOS = 0x02
 CONTINUED = 0x01
 VORBIS_ID = b"\x01vorbis" + b"\x00" * 23  # 30-byte id header: 0x01 + "vorbis" + 23 bytes
+VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
+VORBIS_SETUP = b"\x05vorbis" + b"\x00" * 10
 
 
 def _ogg_crc_table():
@@ -67,7 +72,14 @@ def segments_for(body: bytes):
 
 
 def make_ogg_page(body=b"", *, header_type=BOS, serial=1, seq=0, segments=None):
-    if segments is None:
+    if isinstance(body, (list, tuple)):
+        packets = list(body)
+        body = b"".join(packets)
+        if segments is None:
+            segments = []
+            for packet in packets:
+                segments.extend(segments_for(packet))
+    elif segments is None:
         segments = segments_for(body) if body else []
     header = (b"OggS" + bytes([0, header_type])
               + struct.pack("<q", 0) + struct.pack("<I", serial)
@@ -123,12 +135,16 @@ class OggStreamSemanticsTest(unittest.TestCase):
 
     def test_valid_single_page_passes(self):
         self.assertOggPasses(
-            make_ogg_page(VORBIS_ID, header_type=BOS, seq=0), "valid single")
+            make_ogg_page([VORBIS_ID, VORBIS_COMMENT, VORBIS_SETUP],
+                          header_type=BOS, seq=0), "valid single")
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, seq=0),
-            make_ogg_page(b"second packet", header_type=0, seq=1)), "valid multi")
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=2),
+            make_ogg_page(b"audio packet", header_type=0, seq=3)),
+            "valid multi")
 
     def test_valid_continued_packet_passes(self):
         # Id-header packet split across a continuation boundary: page 1
@@ -137,7 +153,9 @@ class OggStreamSemanticsTest(unittest.TestCase):
         self.assertOggPasses(make_ogg(
             make_ogg_page(MID_PACKET_BODY, header_type=BOS, seq=0,
                           segments=[255]),
-            make_ogg_page(b"rest of packet", header_type=CONTINUED, seq=1)),
+            make_ogg_page(b"rest of packet", header_type=CONTINUED, seq=1),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=2),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=3)),
             "valid continued")
 
     # --- issue #51 planted fixtures: structurally valid, semantically bad ---
@@ -153,43 +171,54 @@ class OggStreamSemanticsTest(unittest.TestCase):
             "short id header", "Vorbis", "30")
 
     def test_first_sequence_number_not_zero_fails(self):
-        self.assertOggFails(make_ogg_page(
-            VORBIS_ID, header_type=BOS, seq=5), "first seq 5", "sequence")
+        self.assertOggFails(make_ogg(
+            make_ogg_page(VORBIS_ID, header_type=BOS, seq=5),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=6),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=7)),
+            "first seq 5", "sequence")
 
     def test_sequence_gap_fails(self):
         self.assertOggFails(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, seq=0),
-            make_ogg_page(b"second", header_type=0, seq=2)), "seq gap 0->2",
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=2),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=3)), "seq gap 0->2",
             "sequence")
 
     def test_repeated_sequence_number_fails(self):
         self.assertOggFails(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, seq=0),
-            make_ogg_page(b"second", header_type=0, seq=0)), "seq repeat 0->0",
-            "sequence")
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=0),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=1)),
+            "seq repeat 0->0", "sequence")
 
     def test_serial_change_mid_stream_fails(self):
         self.assertOggFails(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, serial=1, seq=0),
-            make_ogg_page(b"second", header_type=0, serial=2, seq=1)),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, serial=2, seq=1),
+            make_ogg_page(VORBIS_SETUP, header_type=0, serial=2, seq=2)),
             "serial change", "serial")
 
     def test_missing_bos_on_first_page_fails(self):
-        self.assertOggFails(make_ogg_page(
-            VORBIS_ID, header_type=0, seq=0), "missing BOS", "BOS")
+        self.assertOggFails(make_ogg(
+            make_ogg_page(VORBIS_ID, header_type=0, seq=0),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=2)),
+            "missing BOS", "BOS")
 
     def test_bos_on_later_page_fails(self):
         self.assertOggFails(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, seq=0),
-            make_ogg_page(b"second", header_type=BOS, seq=1)), "BOS on page 2",
-            "BOS")
+            make_ogg_page(VORBIS_COMMENT, header_type=BOS, seq=1),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=2)),
+            "BOS on page 2", "BOS")
 
     def test_continuation_set_when_previous_ended_at_boundary_fails(self):
         # Page 1 ends with a <255 segment (packet complete), but page 2
         # claims to continue a packet.
         self.assertOggFails(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, seq=0),
-            make_ogg_page(b"second", header_type=CONTINUED, seq=1)),
+            make_ogg_page(VORBIS_COMMENT, header_type=CONTINUED, seq=1),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=2)),
             "continuation lie (set)", "continued")
 
     def test_continuation_clear_when_previous_ended_mid_packet_fails(self):
@@ -198,7 +227,9 @@ class OggStreamSemanticsTest(unittest.TestCase):
         self.assertOggFails(make_ogg(
             make_ogg_page(MID_PACKET_BODY, header_type=BOS, seq=0,
                           segments=[255]),
-            make_ogg_page(b"second", header_type=0, seq=1)),
+            make_ogg_page(b"rest of packet", header_type=0, seq=1),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=2),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=3)),
             "continuation lie (clear)", "continued")
 
 
