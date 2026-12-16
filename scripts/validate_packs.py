@@ -407,7 +407,7 @@ def check_entry(where: str, name: str, data: bytes) -> None:
             data = data[3:]
         try:
             json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
             errors.append(f"{where}: {name}: invalid JSON ({e})")
     elif lower.endswith(".png"):
         problem = _png_structure_error(data)
@@ -428,7 +428,7 @@ def _parse_json(data: bytes):
         data = data[3:]
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None  # already reported by check_entry
 
 
@@ -671,7 +671,7 @@ def is_animated_mcmeta(name: str, data: bytes) -> bool:
         return False
     try:
         parsed = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return False
     return isinstance(parsed, dict) and "animation" in parsed
 
