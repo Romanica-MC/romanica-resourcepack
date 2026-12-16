@@ -51,7 +51,9 @@ Spec referenced (checked 2026-12-13):
   width is defined, or the smaller dimension) divides the image, frames are
   ints or {index, time} objects (missing index defaults to the entry's
   position, missing time to frametime) with indices in range and times
-  positive ints. https://minecraft.wiki/w/Resource_pack#Texture_animation
+  positive ints; an orphan .png.mcmeta (no sibling .png in the same pack)
+  fails (issue #71, tests/test_orphan_png_mcmeta.py).
+  https://minecraft.wiki/w/Resource_pack#Texture_animation
 - Ogg stream semantics (issue #51, tests/test_ogg_stream_semantics.py):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
@@ -583,7 +585,7 @@ class SizeBudgetReportTest(unittest.TestCase):
             ("strip.png.mcmeta", b'{"animation":{"frametime":1}}'),
             ("under.png", make_png(1023, 1023, (0, 128, 128))),  # under threshold
             ("thing_n.png", make_png(8, 8, (255, 255, 0))),    # PBR map
-            ("thing_s.png.mcmeta", b'{"texture":{}}'),         # PBR companion
+            ("thing_n.png.mcmeta", b'{"texture":{}}'),         # PBR companion
         ]
         with tempfile.TemporaryDirectory() as td:
             zpath = Path(td) / "fixture.zip"
@@ -615,7 +617,7 @@ class SizeBudgetReportTest(unittest.TestCase):
         self.assertNotIn("1023x1023", out)
 
         # PBR totals and largest-entries section.
-        pbr_total = infos["thing_n.png"].compress_size + infos["thing_s.png.mcmeta"].compress_size
+        pbr_total = infos["thing_n.png"].compress_size + infos["thing_n.png.mcmeta"].compress_size
         self.assertIn(f"PBR maps (_n/_s): 2 entries, {pbr_total:,} compressed bytes", out)
         self.assertIn("largest entries by compressed size:", out)
 
@@ -1043,11 +1045,12 @@ class PngMcmetaAnimationTest(unittest.TestCase):
 
     def test_orphan_mcmeta_still_type_checks_without_sibling(self):
         # No sibling PNG: dimension/range checks are skipped, not crashed on,
-        # but type checks that need no dimensions still apply.
-        self.assertAnimPasses({"animation": {"frametime": 1, "frames": [0]}},
-                              png=False)
+        # but the orphan itself is reported (issue #71) and type checks that
+        # need no dimensions still apply. See tests/test_orphan_png_mcmeta.py.
+        self.assertAnimFails({"animation": {"frametime": 1, "frames": [0]}},
+                             "orphan", png=False)
         self.assertAnimFails({"animation": {"frametime": -1}},
-                             "frametime", png=False)
+                             "frametime", "orphan", png=False)
 
     def test_loose_bad_mcmeta_fails_and_valid_passes(self):
         bad = {self.PNG: make_png(16, 16, (255, 0, 0)),

@@ -57,6 +57,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
     separator, is a name the Java client can never load)
+  - each .png.mcmeta has its sibling .png (same path minus .mcmeta) in the
+    same pack; an orphan .png.mcmeta whose sibling is absent is an error
+    (issue #71)
   - each .png.mcmeta "animation" object is semantically valid against its
     sibling PNG: animation is an object, width/height/frametime are positive
     ints when present, the effective frame size (width defaults to the image
@@ -956,6 +959,15 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
         if not isinstance(parsed, dict):
             errors.append(f"{where}: {name}: texture mcmeta root must be an object")
             continue
+        # Orphan check (issue #71): the sibling .png must ship in the same
+        # pack. Reported here, after the parse/root guards above, so an
+        # unparseable mcmeta is not double-reported; the animation type
+        # checks below still run (dimension checks skip without a sibling).
+        sibling = name[:-len(".mcmeta")]
+        if sibling not in entries:
+            errors.append(
+                f"{where}: {name}: orphan .png.mcmeta — sibling PNG "
+                f"{sibling} is missing from the pack")
         if "animation" not in parsed:
             continue
         anim = parsed["animation"]
@@ -994,8 +1006,8 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
         # width defaults to the image height if height is defined, or the
         # smaller dimension if it is not; height defaults to the image width
         # if width is defined, or the smaller dimension). Dimension-dependent
-        # checks are skipped when there is no usable sibling PNG.
-        sibling = name[:-len(".mcmeta")]
+        # checks are skipped when there is no usable sibling PNG (the orphan
+        # itself was already reported above).
         dims = png_dims(entries[sibling]) if sibling in entries else None
         frame_count = None
         if dims is not None and not dims_bad and dims[0] > 0 and dims[1] > 0:
