@@ -29,7 +29,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     Int, Int Array or {min_inclusive, max_inclusive} matching the min/max
     majors, and the deprecated pack_format/supported_formats fields are
     required when the pack supports old resource formats (< 65) and
-    supported_formats must be absent when it does not.
+    supported_formats must be absent when it does not. The overlays
+    section (root ``overlays.entries`` per the wiki; validated in any
+    placement) is an array of overlay objects, each requiring a string
+    ``directory`` that exists in the pack and a ``min_format`` <=
+    ``max_format`` range in the same shapes (legacy ``formats`` accepted
+    in place of the range).
     https://minecraft.wiki/w/Pack.mcmeta
   - sounds.json sits at assets/<namespace>/sounds.json (not the ignored
     assets/<namespace>/sounds/sounds.json) and every file it references
@@ -432,9 +437,9 @@ def _parse_json(data: bytes):
         return None  # already reported by check_entry
 
 
-def _norm_format(where: str, field: str, value, is_max: bool):
+def _norm_format(where: str, field: str, value, is_max: bool, label=None):
     """(major, minor, explicit_minor) or None (error already recorded)."""
-    shape = f"pack.{field} must be an integer or [major, minor] integer array"
+    shape = f"{label or f'pack.{field}'} must be an integer or [major, minor] integer array"
     if _is_int(value):
         if value < 1:
             errors.append(f"{where}: {shape}, got {value!r}")
@@ -453,9 +458,9 @@ def _norm_format(where: str, field: str, value, is_max: bool):
     return None
 
 
-def _norm_supported(where: str, value):
+def _norm_supported(where: str, value, label="pack.supported_formats"):
     """(min_major, max_major) or None (error already recorded)."""
-    shape = ("pack.supported_formats must be an integer, a [min, max] "
+    shape = (f"{label} must be an integer, a [min, max] "
              "integer array, or {\"min_inclusive\": ..., \"max_inclusive\": ...}")
     if _is_int(value):
         if value < 1:
@@ -476,6 +481,92 @@ def _norm_supported(where: str, value):
         return (lo, hi)
     errors.append(f"{where}: {shape}, got {value!r}")
     return None
+
+
+def _check_overlay_entries(where: str, label: str, value, entries) -> None:
+    """Validate one overlays entry list (wiki: root overlays.entries)."""
+    if not isinstance(value, list):
+        errors.append(
+            f"{where}: pack.mcmeta: overlays {label} must be an array of "
+            f"overlay objects, got {value!r}")
+        return
+    for index, entry in enumerate(value):
+        at = f"overlays {label}[{index}]"
+        if not isinstance(entry, dict):
+            errors.append(
+                f"{where}: pack.mcmeta: {at} must be an object, got {entry!r}")
+            continue
+        directory = entry.get("directory")
+        clean = directory.strip("/") if isinstance(directory, str) else ""
+        if not clean:
+            errors.append(
+                f"{where}: pack.mcmeta: {at}: overlay 'directory' is required "
+                f"and must be a non-empty string, got {directory!r}")
+        elif entries and not any(
+                name == clean or name.startswith(clean + "/")
+                for name in entries):
+            errors.append(
+                f"{where}: pack.mcmeta: {at}: overlay directory "
+                f"{directory!r} has no entries in the pack (directory does "
+                f"not exist in the pack)")
+        formats = None
+        if "formats" in entry:
+            formats = _norm_supported(
+                where, entry["formats"], label=f"{at}.formats")
+            if formats and formats[0] > formats[1]:
+                errors.append(
+                    f"{where}: pack.mcmeta: {at}: overlay formats "
+                    f"{entry['formats']!r} has min_inclusive greater than "
+                    f"max_inclusive")
+        lo = hi = None
+        if "min_format" in entry:
+            lo = _norm_format(where, "min_format", entry["min_format"], False,
+                              label=f"{at}.min_format")
+        if "max_format" in entry:
+            hi = _norm_format(where, "max_format", entry["max_format"], True,
+                              label=f"{at}.max_format")
+        if "formats" not in entry:
+            for field in ("min_format", "max_format"):
+                if field not in entry:
+                    errors.append(
+                        f"{where}: pack.mcmeta: {at}: overlay {field} is "
+                        f"required (or use the legacy 'formats' field)")
+        if lo and hi and lo[:2] > hi[:2]:
+            errors.append(
+                f"{where}: pack.mcmeta: {at}: overlay min_format "
+                f"{entry['min_format']!r} is greater than overlay max_format "
+                f"{entry['max_format']!r} (min_format > max_format)")
+        if formats and lo and hi and formats != (lo[0], hi[0]):
+            errors.append(
+                f"{where}: pack.mcmeta: {at}: overlay formats "
+                f"{entry['formats']!r} is inconsistent with overlay "
+                f"min_format/max_format majors ({lo[0]}, {hi[0]})")
+
+
+def _check_overlays(where: str, parsed, pack, entries) -> None:
+    """Validate overlays wherever they appear (issue #59).
+
+    Wiki shape: root ``overlays`` object with an ``entries`` array. The
+    array shorthand (``overlays`` itself, or ``pack.overlays``) is
+    validated the same way, so a malformed overlay fails in any placement
+    instead of passing unchecked.
+    """
+    containers = []
+    if "overlays" in parsed:
+        containers.append(("overlays", parsed["overlays"]))
+    if "overlays" in pack:
+        containers.append(("pack.overlays", pack["overlays"]))
+    for label, value in containers:
+        if isinstance(value, dict):
+            if "entries" not in value:
+                errors.append(
+                    f"{where}: pack.mcmeta: overlays {label}.entries is "
+                    f"required and must be an array of overlay objects")
+            else:
+                _check_overlay_entries(
+                    where, f"{label}.entries", value["entries"], entries)
+        else:
+            _check_overlay_entries(where, label, value, entries)
 
 
 def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
@@ -556,6 +647,8 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
         errors.append(
             f"{where}: pack.mcmeta: pack.pack_format is required when min_format "
             f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
+
+    _check_overlays(where, parsed, pack, entries)
 
     if lo:
         floor, why = None, ""
