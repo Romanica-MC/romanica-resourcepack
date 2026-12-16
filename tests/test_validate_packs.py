@@ -23,7 +23,9 @@ Spec referenced (checked 2026-12-13):
   and a sound entry's type is only "file" (the default) or "event". An
   "event" reference resolves against the target namespace's sounds.json
   when that file is in the pack; namespaces with no sounds.json in the
-  pack define events elsewhere (issue #41).
+  pack define events elsewhere (issue #41). Entry volume/pitch are
+  numbers, weight is an integer, stream and event-level replace are
+  booleans, and event-level subtitle is a string (issue #53).
   https://minecraft.wiki/w/Sounds.json
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
@@ -419,6 +421,64 @@ class SoundTests(unittest.TestCase):
             "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
                 {"name": "stone", "type": "file"}]}},
         }, "stone")
+
+    def test_wrong_typed_entry_scalars_fail(self):
+        # Issue #53: the .ogg resolves, so only the scalar type can fail
+        # the entry. bool is not a number/integer, int is not a boolean.
+        for field, bad in (("volume", "loud"), ("pitch", "high"),
+                           ("volume", True), ("pitch", True),
+                           ("weight", "heavy"), ("weight", 1.5),
+                           ("weight", True), ("stream", "yes"),
+                           ("stream", 1)):
+            with self.subTest(field=field, bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "custom/present", field: bad}]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", "custom/present", f"'{field}'")
+
+    def test_wrong_typed_event_scalars_fail(self):
+        for field, bad in (("replace", "yes"), ("replace", 1),
+                           ("subtitle", 123), ("subtitle", True)):
+            with self.subTest(field=field, bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {
+                        field: bad, "sounds": ["custom/present"]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", f"'{field}'")
+
+    def test_correctly_typed_scalars_pass(self):
+        # JSON numbers may be int or float where the spec says number.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {
+                "replace": False,
+                "subtitle": "subtitles.custom.test",
+                "sounds": [
+                    {"name": "custom/present", "volume": 1, "pitch": 0.5,
+                     "weight": 2, "stream": True},
+                    {"name": "custom/present2", "volume": 1.5, "pitch": 2,
+                     "weight": 1, "stream": False},
+                ]}},
+            "assets/minecraft/sounds/custom/present.ogg": OGG,
+            "assets/minecraft/sounds/custom/present2.ogg": OGG,
+        })
+
+    def test_wrong_typed_scalar_on_event_entry_fails(self):
+        # Scalars are checked on dict entries before the type:event
+        # branch resolves the referenced event.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {
+                "entity.zombie.say": {"sounds": ["entity/zombie/say"]},
+                "custom.test": {"sounds": [
+                    {"name": "minecraft:entity.zombie.say", "type": "event",
+                     "pitch": "high"}]},
+            },
+            "assets/minecraft/sounds/entity/zombie/say.ogg": OGG,
+        }, "'pitch'")
 
     def test_trap_path_fails_even_when_oggs_exist(self):
         self.assertFailsWith({
