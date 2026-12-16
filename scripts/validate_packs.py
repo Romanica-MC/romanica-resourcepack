@@ -673,13 +673,19 @@ def _is_number(value) -> bool:
     return type(value) in (int, float)  # bool excluded: type(True) is bool
 
 
+# Distinct from None: json.loads("null") is None, and a parsed null
+# root must reach the semantic root checks, not be mistaken for
+# unparseable input already reported by check_entry.
+_UNPARSEABLE = object()
+
+
 def _parse_json(data: bytes):
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
     try:
         return json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None  # already reported by check_entry
+        return _UNPARSEABLE  # already reported by check_entry
 
 
 def norm_format(value, is_max: bool = False):
@@ -825,7 +831,7 @@ def _check_overlays(where: str, parsed, pack, entries) -> None:
 
 def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
     parsed = _parse_json(data)
-    if parsed is None:
+    if parsed is _UNPARSEABLE:
         return
     pack = parsed.get("pack") if isinstance(parsed, dict) else None
     if not isinstance(pack, dict):
@@ -1003,7 +1009,7 @@ def check_sounds(where: str, entries: dict) -> None:
                 f"assets/<namespace>/sounds.json and ignores this file")
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(f"{where}: {name}: sounds.json root must be an object")
@@ -1086,7 +1092,7 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
         if not name.lower().endswith(".png.mcmeta"):
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(f"{where}: {name}: texture mcmeta root must be an object")
