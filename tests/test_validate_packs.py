@@ -21,6 +21,9 @@ Spec referenced (checked 2026-12-13):
   extension (namespace defaults to minecraft, "ns:path" overrides);
   {"name": ..., "type": "event"} names another sound event, not a file.
   https://minecraft.wiki/w/Sounds.json
+- PNG structure (issue #31): signature, chunk lengths within the data,
+  per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
+  IEND terminating the file with no trailing data.
 """
 import json
 import subprocess
@@ -397,7 +400,7 @@ class ErrorBehaviourUnchangedTest(unittest.TestCase):
         entries = [
             ("pack.mcmeta", PACK_MCMETA),
             ("bad.png", b"this is not a png at all, let alone a valid one"),
-            ("short.png", b"\x89PNG\r\n\x1a\n"),  # signature only: no IHDR, must not crash
+            ("short.png", b"\x89PNG\r\n\x1a\n"),  # signature only: no IHDR, must fail
         ]
         with tempfile.TemporaryDirectory() as td:
             write_zip(Path(td) / "bad.zip", entries)
@@ -405,6 +408,7 @@ class ErrorBehaviourUnchangedTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("ERROR:", result.stdout)
         self.assertIn("bad.png", result.stdout)
+        self.assertIn("short.png", result.stdout)
         self.assertNotIn("Traceback", result.stdout + result.stderr)
         self.assertIn("oversize PNGs (>= 1024px either dimension): 0 files", result.stdout)
 
@@ -415,6 +419,75 @@ class ErrorBehaviourUnchangedTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no pack.mcmeta at the zip root", result.stdout)
 
+
+class PngStructureTest(unittest.TestCase):
+    """Structurally broken PNGs must fail validation (issue #31)."""
+
+    def run_png(self, data):
+        with tempfile.TemporaryDirectory() as td:
+            write_zip(Path(td) / "pack.zip",
+                      [("pack.mcmeta", PACK_MCMETA), ("test.png", data)])
+            return run_validator_dir(td)
+
+    def assertPngFails(self, data, *needles):
+        result = self.run_png(data)
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, out)
+        self.assertIn("test.png", out)
+        self.assertNotIn("Traceback", out)
+        for n in needles:
+            self.assertIn(n, out)
+
+    def assertPngPasses(self, data):
+        result = self.run_png(data)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_valid_png_passes(self):
+        self.assertPngPasses(make_png(8, 8, (1, 2, 3)))
+
+    def test_signature_only_fails(self):
+        self.assertPngFails(b"\x89PNG\r\n\x1a\n", "IHDR")
+
+    def test_signature_plus_garbage_fails(self):
+        self.assertPngFails(b"\x89PNG\r\n\x1a\ngarbage-not-a-chunk-data", "chunk")
+
+    def test_truncated_mid_idat_fails(self):
+        # Cut inside the IDAT data of an otherwise valid PNG.
+        self.assertPngFails(make_png(8, 8, (1, 2, 3))[:40], "truncated")
+
+    def test_bad_ihdr_crc_fails(self):
+        data = bytearray(make_png(8, 8, (1, 2, 3)))
+        data[29] ^= 0xFF  # first byte of the IHDR CRC (offset 8+4+4+13)
+        self.assertPngFails(bytes(data), "CRC")
+
+    def test_zero_dimension_ihdr_fails(self):
+        for w, h in ((0, 8), (8, 0)):
+            with self.subTest(w=w, h=h):
+                self.assertPngFails(make_png(w, h, (1, 2, 3)), "IHDR")
+
+    def test_missing_iend_fails(self):
+        valid = make_png(8, 8, (1, 2, 3))
+        self.assertPngFails(valid[:-12], "IEND")  # strip the empty IEND chunk
+
+    def test_missing_idat_fails(self):
+        def chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(
+                ">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)
+        data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                + chunk(b"IEND", b""))
+        self.assertPngFails(data, "IDAT")
+
+    def test_trailing_data_after_iend_fails(self):
+        self.assertPngFails(make_png(8, 8, (1, 2, 3)) + b"junk", "IEND")
+
+    def test_loose_signature_only_png_fails(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/textures/loose.png": b"\x89PNG\r\n\x1a\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("loose.png", out)
+        self.assertIn("IHDR", out)
 
 
 if __name__ == "__main__":

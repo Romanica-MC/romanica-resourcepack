@@ -5,7 +5,10 @@
 
 Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .json / .mcmeta parses as JSON
-  - each .png starts with the PNG signature
+  - each .png is structurally well-formed: PNG signature, a chunk walk whose
+    lengths stay within the data and whose CRCs match, an IHDR first chunk
+    with non-zero width/height, at least one IDAT, and an IEND with no
+    trailing data
   - each .ogg starts with the OggS capture pattern
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
@@ -34,6 +37,7 @@ import os
 import struct
 import sys
 import zipfile
+import zlib
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 OGG_SIGNATURE = b"OggS"
@@ -67,6 +71,67 @@ errors = []
 warnings = []
 
 
+def _png_structure_error(data: bytes):
+    """None if data is a well-formed PNG, else a short reason it is not.
+
+    Walks the chunk stream: every chunk needs a complete header, a declared
+    length that fits in the data, and a CRC matching its type+data; IHDR
+    must be the first chunk (13 bytes, non-zero dimensions) and appear once;
+    at least one IDAT and a terminating IEND are required, with no data
+    after IEND.
+    """
+    if not data.startswith(PNG_SIGNATURE):
+        return "not a PNG (bad signature)"
+    pos = len(PNG_SIGNATURE)
+    seen_ihdr = seen_idat = seen_iend = False
+    first = True
+    while pos < len(data):
+        if len(data) - pos < 8:
+            return f"truncated PNG (incomplete chunk header at offset {pos})"
+        length, ctype = struct.unpack_from(">I4s", data, pos)
+        if not ctype.isalpha():
+            return f"invalid PNG chunk type {ctype!r} at offset {pos}"
+        end = pos + 8 + length + 4
+        if end > len(data):
+            return (f"truncated PNG (chunk {ctype.decode()} at offset {pos} declares "
+                    f"{length} data bytes but only {len(data) - pos - 8} bytes remain)")
+        payload = data[pos + 8: pos + 8 + length]
+        stored_crc, = struct.unpack_from(">I", data, pos + 8 + length)
+        if zlib.crc32(payload, zlib.crc32(ctype)) & 0xFFFFFFFF != stored_crc:
+            return f"bad CRC in {ctype.decode()} chunk at offset {pos}"
+        if first:
+            if ctype != b"IHDR":
+                return (f"missing IHDR chunk (first chunk is {ctype.decode()}, "
+                        f"IHDR must come first)")
+            if length != 13:
+                return f"invalid IHDR chunk length {length} (expected 13)"
+            width, height = struct.unpack_from(">II", payload)
+            if not width or not height:
+                return f"IHDR width and height must be non-zero (got {width}x{height})"
+            seen_ihdr = True
+        elif ctype == b"IHDR":
+            return "duplicate IHDR chunk"
+        elif ctype == b"IDAT":
+            seen_idat = True
+        elif ctype == b"IEND":
+            if length:
+                return f"invalid IEND chunk length {length} (expected 0)"
+            seen_iend = True
+            pos = end
+            break
+        first = False
+        pos = end
+    if not seen_ihdr:
+        return "missing IHDR chunk"
+    if not seen_idat:
+        return "missing IDAT chunk"
+    if not seen_iend:
+        return "missing IEND chunk (truncated PNG)"
+    if pos != len(data):
+        return "trailing data after IEND chunk"
+    return None
+
+
 def check_entry(where: str, name: str, data: bytes) -> None:
     lower = name.lower()
     if lower.endswith((".json", ".mcmeta")):
@@ -78,8 +143,9 @@ def check_entry(where: str, name: str, data: bytes) -> None:
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             errors.append(f"{where}: {name}: invalid JSON ({e})")
     elif lower.endswith(".png"):
-        if not data.startswith(PNG_SIGNATURE):
-            errors.append(f"{where}: {name}: not a PNG (bad signature)")
+        problem = _png_structure_error(data)
+        if problem is not None:
+            errors.append(f"{where}: {name}: {problem}")
     elif lower.endswith(".ogg"):
         if not data.startswith(OGG_SIGNATURE):
             errors.append(f"{where}: {name}: not an Ogg file (missing OggS header)")
