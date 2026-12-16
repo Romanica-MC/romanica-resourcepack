@@ -12,6 +12,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
+    and stream-semantically a Vorbis stream (issue #51): first packet (reassembled
+    across continuation pages) is the >=30-byte Vorbis identification header
+    (0x01 + "vorbis"), BOS only on the first page, sequence numbers starting
+    at 0 and incrementing by one, a constant serial per stream, and the
+    continued-packet flag agreeing with whether the previous page ended
+    mid-packet (last segment 255)
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -150,19 +156,39 @@ def _png_structure_error(data: bytes):
     return None
 
 
-def _ogg_structure_error(data: bytes):
-    """None if data is a well-formed Ogg page stream, else a short reason.
+VORBIS_ID_HEADER_PREFIX = b"\x01vorbis"
+VORBIS_ID_HEADER_LEN = 30  # packet type (1) + "vorbis" (6) + header fields (23)
+OGG_FLAG_CONTINUED = 0x01
+OGG_FLAG_BOS = 0x02
 
-    Walks the page stream: every page needs the OggS capture pattern, version
-    byte 0, and a segment table whose declared body length fits in the data;
-    the per-page CRC-32 (Ogg polynomial 0x04c11db7, computed with the CRC
-    field zeroed) must match the stored value. Any truncation or trailing
-    bytes that do not form a complete page are an error.
+
+def _ogg_structure_error(data: bytes):
+    """None if data is a well-formed Ogg/Vorbis stream, else a short reason.
+
+    Structural walk (issue #33): every page needs the OggS capture pattern,
+    version byte 0, and a segment table whose declared body length fits in
+    the data; the per-page CRC-32 (Ogg polynomial 0x04c11db7, computed with
+    the CRC field zeroed) must match the stored value. Any truncation or
+    trailing bytes that do not form a complete page are an error.
+    Structural errors are reported before semantic ones on the same page.
+
+    Stream semantics (issue #51): the first packet, reassembled across
+    continuation pages until a segment below 255 terminates it, must be at
+    least the 30-byte Vorbis identification header (0x01 + "vorbis"); BOS
+    (0x02) marks only the first page; sequence numbers start at 0 and
+    increment by one per page; the serial is constant for the stream; the
+    continued-packet flag (0x01) on each page must agree with whether the
+    previous page ended mid-packet (its last segment being 255).
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
     pos = 0
     page = 0
+    first_serial = None
+    expected_seq = 0
+    prev_ended_mid_packet = False
+    first_packet = bytearray()
+    first_packet_done = False
     while pos < len(data):
         if len(data) - pos < OGG_PAGE_HEADER_LEN:
             return (f"truncated Ogg page {page} at offset {pos} "
@@ -195,10 +221,63 @@ def _ogg_structure_error(data: bytes):
         if crc != stored_crc:
             return (f"bad CRC in Ogg page {page} at offset {pos} "
                     f"(stored 0x{stored_crc:08x}, computed 0x{crc:08x})")
+        # Stream semantics (issue #51), after this page's structural checks.
+        header_type = data[pos + 5]
+        serial, seq = struct.unpack_from("<II", data, pos + 14)
+        segments = data[pos + OGG_PAGE_HEADER_LEN:header_end]
+        is_bos = bool(header_type & OGG_FLAG_BOS)
+        if page == 0 and not is_bos:
+            return (f"missing BOS (beginning-of-stream) flag on first Ogg "
+                    f"page at offset {pos} (Ogg page {page})")
+        if page > 0 and is_bos:
+            return (f"unexpected BOS (beginning-of-stream) flag on Ogg "
+                    f"page {page} at offset {pos}: BOS marks only the "
+                    f"first page")
+        if seq != expected_seq:
+            return (f"bad sequence number {seq} in Ogg page {page} at "
+                    f"offset {pos} (expected {expected_seq}: sequence "
+                    f"numbers start at 0 and increment by one per page)")
+        if first_serial is None:
+            first_serial = serial
+        elif serial != first_serial:
+            return (f"serial number changed in Ogg page {page} at offset "
+                    f"{pos} (serial {serial}, expected {first_serial} from "
+                    f"the first page: serial is constant per logical stream)")
+        is_continued = bool(header_type & OGG_FLAG_CONTINUED)
+        if is_continued != prev_ended_mid_packet:
+            return (f"continued-packet flag mismatch (continuation flag) "
+                    f"in Ogg page {page} at offset {pos}: flag is "
+                    f"{'set' if is_continued else 'clear'} but the previous "
+                    f"page {'ended mid-packet' if prev_ended_mid_packet else 'did not end mid-packet'}")
+        if not first_packet_done:
+            body = data[header_end:page_end]
+            offset = 0
+            for seg_len in segments:
+                first_packet += body[offset:offset + seg_len]
+                offset += seg_len
+                if seg_len < 255:  # segment below 255 terminates the packet
+                    if (len(first_packet) < VORBIS_ID_HEADER_LEN
+                            or not first_packet.startswith(
+                                VORBIS_ID_HEADER_PREFIX)):
+                        return (f"first packet is not the Vorbis "
+                                f"identification header in Ogg page {page} "
+                                f"at offset {pos} (packet is "
+                                f"{len(first_packet)} bytes, expected at "
+                                f"least the {VORBIS_ID_HEADER_LEN}-byte "
+                                f"header starting with packet type 0x01 "
+                                f"followed by 'vorbis')")
+                    first_packet_done = True
+                    break
+        prev_ended_mid_packet = bool(segments) and segments[-1] == 255
+        expected_seq = (expected_seq + 1) & 0xFFFFFFFF
         pos = page_end
         page += 1
     if page == 0:
         return "not an Ogg file (missing OggS header)"
+    if not first_packet_done:
+        return (f"first packet is shorter than the {VORBIS_ID_HEADER_LEN}-byte "
+                f"Vorbis identification header (incomplete first packet of "
+                f"{len(first_packet)} bytes at end of stream)")
     return None
 
 
