@@ -96,7 +96,7 @@ def set_description(raw: bytes) -> bytes:
         raise SystemExit(f"pack.mcmeta: invalid JSON: {exc}") from None
     if not isinstance(parsed, dict) or not isinstance(parsed.get("pack"), dict):
         raise SystemExit("pack.mcmeta: no 'pack' object")
-    if parsed["pack"]["description"] != DESCRIPTION:
+    if parsed["pack"].get("description") != DESCRIPTION:
         raise SystemExit("pack.mcmeta: description edit did not take")
     parsed["pack"]["pack_format"] = PACK_FORMAT
     parsed["pack"]["supported_formats"] = SUPPORTED_FORMATS

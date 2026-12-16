@@ -79,17 +79,27 @@ class SetDescriptionTest(unittest.TestCase):
         out = json.loads(build_pack.set_description(legacy))
         assert_pack_metadata(self, out["pack"])
 
-    def test_refuses_non_object_root(self):
-        # A list root carrying a "description" string passes the regex count
-        # and used to crash with TypeError at parsed["pack"].
-        for raw in (b'[{"description": "x"}]', b'"just a string"'):
+    def test_refuses_description_outside_pack_object(self):
+        # Each shape has exactly one string "description" for the regex to
+        # count, but it is not pack.description, so the parsed-shape check
+        # must refuse cleanly instead of raising KeyError/TypeError.
+        for raw in (
+            b'{"description": "old"}',                              # root, no pack
+            b'{"pack": [], "description": "old"}',                  # pack is a list
+            b'[{"description": "old"}]',                            # list root
+            b'{"pack": {}, "description": "old"}',                  # pack lacks description
+        ):
             with self.subTest(raw=raw):
                 with self.assertRaises(SystemExit) as cm:
                     build_pack.set_description(raw)
                 self.assertIn("pack.mcmeta", str(cm.exception))
 
-    def test_refuses_unparseable_json(self):
-        for raw in (b'{"pack": {"description": "x"', b"\xff\xfe{bad"):
+    def test_refuses_unparseable_or_non_utf8_mcmeta(self):
+        for raw in (
+            b'{"pack": {"description": "old",}}',                   # trailing comma
+            b'{"pack": {"description": "old"',                      # truncated JSON
+            b'{"pack": {"description": "old\xff"}}',                # invalid UTF-8
+        ):
             with self.subTest(raw=raw):
                 with self.assertRaises(SystemExit) as cm:
                     build_pack.set_description(raw)
