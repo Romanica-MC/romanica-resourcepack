@@ -26,6 +26,16 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     assets/<namespace>/sounds/sounds.json) and every file it references
     resolves to an .ogg in the same pack, per the Wiki "sounds.json" spec.
     https://minecraft.wiki/w/Sounds.json
+  - each .png.mcmeta "animation" object is semantically valid against its
+    sibling PNG: animation is an object, width/height/frametime are positive
+    ints when present, the effective frame size (width defaults to the image
+    height if height is defined, or the smaller dimension if it is not;
+    height defaults to the image width if width is defined, or the smaller
+    dimension) divides the image dimensions, frames entries are ints or
+    {index, time} objects (a missing index defaults to the entry's position
+    and a missing time to frametime), and every frame index is in range with
+    frame times positive ints, per the Wiki "Texture animation" spec.
+    https://minecraft.wiki/w/Resource_pack#Texture_animation
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
 the largest entries. The budget is report-only — it never affects the exit code
@@ -436,6 +446,127 @@ def png_dims(data: bytes) -> tuple[int, int] | None:
     return struct.unpack(">II", data[16:24])
 
 
+def check_png_mcmeta(where: str, entries: dict) -> None:
+    """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    for name in sorted(entries):
+        if not name.lower().endswith(".png.mcmeta"):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is None:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(f"{where}: {name}: texture mcmeta root must be an object")
+            continue
+        if "animation" not in parsed:
+            continue
+        anim = parsed["animation"]
+        if not isinstance(anim, dict):
+            errors.append(
+                f"{where}: {name}: animation must be an object, got {anim!r}")
+            continue
+
+        if "interpolate" in anim and type(anim["interpolate"]) is not bool:
+            errors.append(
+                f"{where}: {name}: animation.interpolate must be a boolean, "
+                f"got {anim['interpolate']!r}")
+
+        if "frametime" in anim:
+            frametime = anim["frametime"]
+            if not _is_int(frametime) or frametime < 1:
+                errors.append(
+                    f"{where}: {name}: animation.frametime must be a positive "
+                    f"integer, got {frametime!r}")
+
+        frame_dims = {}
+        dims_bad = False
+        for field in ("width", "height"):
+            if field not in anim:
+                continue
+            value = anim[field]
+            if not _is_int(value) or value < 1:
+                errors.append(
+                    f"{where}: {name}: animation.{field} must be a positive "
+                    f"integer, got {value!r}")
+                dims_bad = True
+            else:
+                frame_dims[field] = value
+
+        # Effective frame size against the sibling PNG (wiki defaults:
+        # width defaults to the image height if height is defined, or the
+        # smaller dimension if it is not; height defaults to the image width
+        # if width is defined, or the smaller dimension). Dimension-dependent
+        # checks are skipped when there is no usable sibling PNG.
+        sibling = name[:-len(".mcmeta")]
+        dims = png_dims(entries[sibling]) if sibling in entries else None
+        frame_count = None
+        if dims is not None and not dims_bad and dims[0] > 0 and dims[1] > 0:
+            img_w, img_h = dims
+            if "width" in frame_dims and "height" in frame_dims:
+                frame_w, frame_h = frame_dims["width"], frame_dims["height"]
+            elif "width" in frame_dims:
+                frame_w, frame_h = frame_dims["width"], img_w
+            elif "height" in frame_dims:
+                frame_w, frame_h = img_h, frame_dims["height"]
+            else:
+                frame_w = frame_h = min(img_w, img_h)
+            if img_w % frame_w or img_h % frame_h:
+                errors.append(
+                    f"{where}: {name}: animation frame size "
+                    f"{frame_w}x{frame_h} (width={anim.get('width')!r}, "
+                    f"height={anim.get('height')!r}) does not divide the PNG "
+                    f"dimensions {img_w}x{img_h}")
+            else:
+                frame_count = (img_w // frame_w) * (img_h // frame_h)
+
+        if "frames" not in anim:
+            continue
+        frames = anim["frames"]
+        if not isinstance(frames, list):
+            errors.append(
+                f"{where}: {name}: animation.frames must be an array, "
+                f"got {frames!r}")
+            continue
+
+        def _range_error(pos, index):
+            if frame_count is not None:
+                errors.append(
+                    f"{where}: {name}: animation.frames[{pos}] index "
+                    f"{index!r} out of range for {frame_count} frame(s)")
+            else:
+                errors.append(
+                    f"{where}: {name}: animation.frames[{pos}] index "
+                    f"{index!r} out of range (negative)")
+
+        for pos, entry in enumerate(frames):
+            if _is_int(entry):
+                if entry < 0 or (frame_count is not None and entry >= frame_count):
+                    _range_error(pos, entry)
+            elif isinstance(entry, dict):
+                # A missing index defaults to the entry's position and a
+                # missing time to frametime (AnimationMetadataSection.Frame).
+                if "index" in entry:
+                    index = entry["index"]
+                    if not _is_int(index):
+                        errors.append(
+                            f"{where}: {name}: animation.frames[{pos}].index "
+                            f"must be an integer, got {index!r}")
+                    elif index < 0 or (frame_count is not None
+                                       and index >= frame_count):
+                        _range_error(pos, index)
+                elif frame_count is not None and pos >= frame_count:
+                    _range_error(pos, pos)
+                if "time" in entry:
+                    time = entry["time"]
+                    if not _is_int(time) or time < 1:
+                        errors.append(
+                            f"{where}: {name}: animation.frames[{pos}].time "
+                            f"must be a positive integer, got {time!r}")
+            else:
+                errors.append(
+                    f"{where}: {name}: animation.frames[{pos}] must be an "
+                    f"integer or an object with index/time, got {entry!r}")
+
+
 def is_animated_mcmeta(name: str, data: bytes) -> bool:
     if not name.lower().endswith(".png.mcmeta"):
         return False
@@ -477,6 +608,7 @@ def check_zip(path: str):
         if "pack.mcmeta" in entries:
             check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
         check_sounds(path, entries)
+        check_png_mcmeta(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
@@ -548,6 +680,7 @@ def main() -> int:
     if "pack.mcmeta" in loose_entries:
         check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
     check_sounds("tree", loose_entries)
+    check_png_mcmeta("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")
