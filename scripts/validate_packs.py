@@ -7,8 +7,11 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .json / .mcmeta parses as JSON
   - each .png is structurally well-formed: PNG signature, a chunk walk whose
     lengths stay within the data and whose CRCs match, an IHDR first chunk
-    with non-zero width/height, at least one IDAT, and an IEND with no
-    trailing data
+    with non-zero width/height and legal bit-depth/color-type/compression/
+    filter/interlace fields, at least one IDAT whose concatenated payload
+    inflates as a zlib stream to exactly the raw length the IHDR geometry
+    (dimensions, bit depth, color type, interlace passes) requires, and an
+    IEND with no trailing data
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -95,19 +98,100 @@ errors = []
 warnings = []
 
 
+# PNG IHDR legal values (PNG specification, IHDR chunk): color type ->
+# channels per pixel and bit depths legal for that color type. Compression
+# and filter methods must be 0; interlace must be 0 or 1.
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+PNG_BIT_DEPTHS = {
+    0: {1, 2, 4, 8, 16},
+    2: {8, 16},
+    3: {1, 2, 4, 8},
+    4: {8, 16},
+    6: {8, 16},
+}
+# Adam7 interlace passes: (first pixel x, first pixel y, x step, y step).
+PNG_ADAM7_PASSES = (
+    (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+    (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+)
+
+
+def _expected_inflated_len(width, height, bit_depth, color_type, interlace):
+    """Raw (inflated IDAT) byte count the IHDR geometry requires.
+
+    Every scanline costs one filter byte plus ceil(pixels * channels *
+    bit_depth / 8) data bytes; interlaced images sum that over the seven
+    Adam7 passes, empty passes contributing nothing.
+    """
+    channels = PNG_CHANNELS[color_type]
+
+    def pass_len(pw, ph):
+        if pw <= 0 or ph <= 0:
+            return 0
+        return ph * (1 + (pw * channels * bit_depth + 7) // 8)
+
+    if not interlace:
+        return pass_len(width, height)
+    total = 0
+    for x0, y0, dx, dy in PNG_ADAM7_PASSES:
+        pw = (width - x0 + dx - 1) // dx if width > x0 else 0
+        ph = (height - y0 + dy - 1) // dy if height > y0 else 0
+        total += pass_len(pw, ph)
+    return total
+
+
+def _inflate_idat(idat_data: bytes, expected: int):
+    """(inflated length, error or None) for concatenated IDAT payloads.
+
+    Streams the inflation in bounded chunks and stops once the output
+    exceeds `expected`, so a crafted entry cannot force unbounded
+    allocation. A stream that errors, never reaches its end, or has
+    trailing bytes after its end is not a well-formed zlib stream.
+    """
+    inflater = zlib.decompressobj()
+    total = 0
+    pos = 0
+    try:
+        while not inflater.eof:
+            if inflater.unconsumed_tail:
+                # Output limit hit: resubmit the unconsumed input, or it
+                # is discarded and the stream corrupts.
+                chunk = inflater.unconsumed_tail
+            elif pos < len(idat_data):
+                chunk = idat_data[pos:pos + 65536]
+                pos += len(chunk)
+            else:
+                break
+            total += len(inflater.decompress(chunk, 65536))
+            if total > expected:
+                return total, (f"IDAT inflated length exceeds expected "
+                               f"{expected} bytes for IHDR geometry")
+    except zlib.error as e:
+        return total, f"IDAT data is not a valid zlib stream ({e})"
+    if not inflater.eof:
+        return total, "IDAT data is a truncated zlib stream"
+    if inflater.unused_data or pos < len(idat_data):
+        return total, "IDAT zlib stream has trailing data after its end"
+    return total, None
+
+
 def _png_structure_error(data: bytes):
     """None if data is a well-formed PNG, else a short reason it is not.
 
     Walks the chunk stream: every chunk needs a complete header, a declared
     length that fits in the data, and a CRC matching its type+data; IHDR
-    must be the first chunk (13 bytes, non-zero dimensions) and appear once;
-    at least one IDAT and a terminating IEND are required, with no data
-    after IEND.
+    must be the first chunk (13 bytes, non-zero dimensions, legal
+    bit-depth/color-type combination, compression/filter 0, interlace
+    0 or 1) and appear once; at least one IDAT and a terminating IEND are
+    required, with no data after IEND; the concatenated IDAT payloads must
+    inflate to exactly the raw length the IHDR geometry requires.
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
     pos = len(PNG_SIGNATURE)
     seen_ihdr = seen_idat = seen_iend = False
+    ihdr_fields = None  # (width, height, bit_depth, color_type, interlace)
+    idat_parts = []
     first = True
     while pos < len(data):
         if len(data) - pos < 8:
@@ -129,14 +213,30 @@ def _png_structure_error(data: bytes):
                         f"IHDR must come first)")
             if length != 13:
                 return f"invalid IHDR chunk length {length} (expected 13)"
-            width, height = struct.unpack_from(">II", payload)
+            (width, height, bit_depth, color_type, compression,
+             filter_method, interlace) = struct.unpack_from(">IIBBBBB", payload)
             if not width or not height:
                 return f"IHDR width and height must be non-zero (got {width}x{height})"
+            if color_type not in PNG_CHANNELS:
+                return (f"invalid IHDR color type {color_type} "
+                        f"(expected one of 0, 2, 3, 4, 6)")
+            if bit_depth not in PNG_BIT_DEPTHS[color_type]:
+                return (f"invalid IHDR bit depth {bit_depth} for color type "
+                        f"{color_type} (expected one of "
+                        f"{sorted(PNG_BIT_DEPTHS[color_type])})")
+            if compression != 0:
+                return f"invalid IHDR compression method {compression} (expected 0)"
+            if filter_method != 0:
+                return f"invalid IHDR filter method {filter_method} (expected 0)"
+            if interlace not in (0, 1):
+                return f"invalid IHDR interlace method {interlace} (expected 0 or 1)"
+            ihdr_fields = (width, height, bit_depth, color_type, interlace)
             seen_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate IHDR chunk"
         elif ctype == b"IDAT":
             seen_idat = True
+            idat_parts.append(payload)
         elif ctype == b"IEND":
             if length:
                 return f"invalid IEND chunk length {length} (expected 0)"
@@ -153,6 +253,15 @@ def _png_structure_error(data: bytes):
         return "missing IEND chunk (truncated PNG)"
     if pos != len(data):
         return "trailing data after IEND chunk"
+    width, height, bit_depth, color_type, interlace = ihdr_fields
+    expected = _expected_inflated_len(width, height, bit_depth, color_type, interlace)
+    inflated, problem = _inflate_idat(b"".join(idat_parts), expected)
+    if problem is not None:
+        return problem
+    if inflated != expected:
+        return (f"IDAT inflated length {inflated} does not match expected "
+                f"{expected} bytes for {width}x{height} IHDR (bit depth "
+                f"{bit_depth}, color type {color_type}, interlace {interlace})")
     return None
 
 
