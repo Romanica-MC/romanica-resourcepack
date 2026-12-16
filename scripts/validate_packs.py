@@ -38,6 +38,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     "event" entry's name must resolve to an event defined in the target
     namespace's sounds.json when that file is in the same pack (references
     into namespaces with no sounds.json here are defined elsewhere).
+    Entry 'volume'/'pitch' must be numbers, 'weight' an integer and
+    'stream' a boolean; event-level 'replace' must be a boolean and
+    'subtitle' a string.
     https://minecraft.wiki/w/Sounds.json
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
@@ -423,6 +426,10 @@ def _is_int(value) -> bool:
     return type(value) is int  # bool is an int subclass; it is not a format
 
 
+def _is_number(value) -> bool:
+    return type(value) in (int, float)  # bool excluded: type(True) is bool
+
+
 def _parse_json(data: bytes):
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
@@ -569,6 +576,38 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
                 f"pack's feature floor {floor} ({why})")
 
 
+def _check_sound_event_scalars(where: str, name: str, event: str,
+                               definition: dict) -> None:
+    if "replace" in definition and type(definition["replace"]) is not bool:
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"'replace' must be a boolean, got {definition['replace']!r}")
+    if "subtitle" in definition and not isinstance(definition["subtitle"], str):
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"'subtitle' must be a string, got {definition['subtitle']!r}")
+
+
+def _check_sound_entry_scalars(where: str, name: str, event: str,
+                               entry: dict) -> None:
+    for field in ("volume", "pitch"):
+        if field in entry and not _is_number(entry[field]):
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: '{field}' must be a number, "
+                f"got {entry[field]!r}")
+    if "weight" in entry and not _is_int(entry["weight"]):
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"sound entry {entry!r}: 'weight' must be an integer, "
+            f"got {entry['weight']!r}")
+    if "stream" in entry and type(entry["stream"]) is not bool:
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"sound entry {entry!r}: 'stream' must be a boolean, "
+            f"got {entry['stream']!r}")
+
+
 def check_sounds(where: str, entries: dict) -> None:
     """entries: name -> bytes for one pack (zip contents or loose tree)."""
     # Events defined per namespace by the sounds.json files in this pack,
@@ -604,6 +643,7 @@ def check_sounds(where: str, entries: dict) -> None:
                 errors.append(
                     f"{where}: {name}: sounds.json sound event {event!r} must be an object")
                 continue
+            _check_sound_event_scalars(where, name, event, definition)
             sounds = definition.get("sounds", [])
             if not isinstance(sounds, list):
                 errors.append(
@@ -612,6 +652,7 @@ def check_sounds(where: str, entries: dict) -> None:
                 continue
             for entry in sounds:
                 if isinstance(entry, dict):
+                    _check_sound_entry_scalars(where, name, event, entry)
                     entry_type = entry.get("type", "file")
                     if entry_type not in ("file", "event"):
                         errors.append(
