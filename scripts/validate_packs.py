@@ -10,8 +10,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     with non-zero width/height and legal bit-depth/color-type/compression/
     filter/interlace fields, at least one IDAT whose concatenated payload
     inflates as a zlib stream to exactly the raw length the IHDR geometry
-    (dimensions, bit depth, color type, interlace passes) requires, and an
-    IEND with no trailing data
+    (dimensions, bit depth, color type, interlace passes) requires, an
+    IEND with no trailing data, and chunk semantics (issue #58): no unknown
+    critical chunks, PLTE at most once before IDAT with a length that is a
+    multiple of 3 (required for color type 3, forbidden for color types
+    0/4), and tRNS at most once before IDAT and forbidden for the alpha
+    color types 4 and 6
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -194,11 +198,23 @@ def _png_structure_error(data: bytes):
     0 or 1) and appear once; at least one IDAT and a terminating IEND are
     required, with no data after IEND; the concatenated IDAT payloads must
     inflate to exactly the raw length the IHDR geometry requires.
+
+    Chunk semantics (issue #58): an unknown critical chunk (uppercase
+    first letter, but not IHDR/PLTE/IDAT/IEND) is an error, while unknown
+    ancillary chunks are skipped; PLTE may appear at most once, must
+    precede IDAT, must be a multiple of 3 bytes long (1-256 entries, and
+    at most 2^bit_depth entries for color type 3), is required for color
+    type 3 and forbidden for color types 0 and 4; tRNS may appear at most
+    once, must precede IDAT (and follow PLTE for color type 3), must be
+    2 bytes for color type 0 and 6 for color type 2 (1..256 bytes, not
+    exceeding the palette, for color type 3), and is forbidden for the
+    alpha color types 4 and 6.
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
     pos = len(PNG_SIGNATURE)
-    seen_ihdr = seen_idat = seen_iend = False
+    seen_ihdr = seen_idat = seen_iend = seen_plte = seen_trns = False
+    plte_entries = 0
     ihdr_fields = None  # (width, height, bit_depth, color_type, interlace)
     idat_parts = []
     first = True
@@ -243,6 +259,55 @@ def _png_structure_error(data: bytes):
             seen_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate IHDR chunk"
+        elif ctype == b"PLTE":
+            # ihdr_fields is set: PLTE cannot be the first chunk.
+            bit_depth, color_type = ihdr_fields[2], ihdr_fields[3]
+            if seen_plte:
+                return "duplicate PLTE chunk (PLTE may appear at most once)"
+            if seen_idat:
+                return (f"PLTE chunk must precede IDAT (PLTE at offset {pos} "
+                        f"appears after IDAT)")
+            if color_type in (0, 4):
+                return (f"PLTE chunk is forbidden for color type {color_type} "
+                        f"(PLTE must not appear for color types 0 or 4)")
+            if length % 3:
+                return (f"invalid PLTE chunk length {length} "
+                        f"(length must be a multiple of 3)")
+            if not 3 <= length <= 768:
+                return (f"invalid PLTE chunk length {length} "
+                        f"(expected 3 to 768 bytes, 1 to 256 palette entries)")
+            if color_type == 3 and length // 3 > (1 << bit_depth):
+                return (f"invalid PLTE chunk length {length} "
+                        f"({length // 3} palette entries exceeds the "
+                        f"{1 << bit_depth} entries color type 3 with bit depth "
+                        f"{bit_depth} can address)")
+            seen_plte = True
+            plte_entries = length // 3
+        elif ctype == b"tRNS":
+            color_type = ihdr_fields[3]
+            if color_type in (4, 6):
+                return (f"tRNS chunk is forbidden for color type {color_type} "
+                        f"(the alpha color types 4 and 6 must not carry tRNS)")
+            if seen_trns:
+                return "duplicate tRNS chunk (tRNS may appear at most once)"
+            if seen_idat:
+                return (f"tRNS chunk must precede IDAT (tRNS at offset {pos} "
+                        f"appears after IDAT)")
+            if color_type == 0 and length != 2:
+                return (f"invalid tRNS chunk length {length} for color type 0 "
+                        f"(expected 2)")
+            if color_type == 2 and length != 6:
+                return (f"invalid tRNS chunk length {length} for color type 2 "
+                        f"(expected 6)")
+            if color_type == 3:
+                if not seen_plte:
+                    return ("tRNS chunk must appear after PLTE for color type 3 "
+                            f"(tRNS at offset {pos} precedes any PLTE chunk)")
+                if not 1 <= length <= plte_entries:
+                    return (f"invalid tRNS chunk length {length} for color type 3 "
+                            f"(expected 1 to {plte_entries} bytes, at most the "
+                            f"number of PLTE palette entries)")
+            seen_trns = True
         elif ctype == b"IDAT":
             seen_idat = True
             idat_parts.append(payload)
@@ -252,6 +317,12 @@ def _png_structure_error(data: bytes):
             seen_iend = True
             pos = end
             break
+        elif 65 <= ctype[0] <= 90:
+            # Uppercase first letter = critical; the known critical chunks
+            # (IHDR/PLTE/IDAT/IEND) are handled above. Unknown ancillary
+            # chunks (lowercase first letter) fall through and are skipped.
+            return (f"unknown critical chunk {ctype.decode()} at offset {pos} "
+                    f"(critical chunks must be IHDR, PLTE, IDAT or IEND)")
         first = False
         pos = end
     if not seen_ihdr:
@@ -263,6 +334,9 @@ def _png_structure_error(data: bytes):
     if pos != len(data):
         return "trailing data after IEND chunk"
     width, height, bit_depth, color_type, interlace = ihdr_fields
+    if color_type == 3 and not seen_plte:
+        return ("missing PLTE chunk (PLTE is required for color type 3 "
+                "indexed-color images)")
     expected = _expected_inflated_len(width, height, bit_depth, color_type, interlace)
     inflated, problem = _inflate_idat(b"".join(idat_parts), expected)
     if problem is not None:
