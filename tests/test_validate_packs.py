@@ -19,11 +19,25 @@ Spec referenced (checked 2026-12-13):
 - Minecraft Wiki "sounds.json": file lives at assets/<namespace>/sounds.json;
   sound names are paths under "<namespace>/sounds" without the .ogg
   extension (namespace defaults to minecraft, "ns:path" overrides);
-  {"name": ..., "type": "event"} names another sound event, not a file.
+  {"name": ..., "type": "event"} names another sound event, not a file,
+  and a sound entry's type is only "file" (the default) or "event". An
+  "event" reference resolves against the target namespace's sounds.json
+  when that file is in the pack; namespaces with no sounds.json in the
+  pack define events elsewhere (issue #41). Entry volume/pitch are
+  numbers, weight is an integer, stream and event-level replace are
+  booleans, and event-level subtitle is a string (issue #53).
   https://minecraft.wiki/w/Sounds.json
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
   IEND terminating the file with no trailing data.
+- PNG IHDR fields + IDAT contents (issue #46, PNG spec IHDR): compression
+  and filter bytes 0, interlace 0/1, color type one of 0/2/3/4/6 with a
+  bit depth legal for that color type; concatenated IDAT inflates as one
+  zlib stream to exactly the raw length for the geometry (incl. Adam7).
+- PNG chunk semantics (issue #58, tests/test_png_chunk_semantics.py):
+  unknown critical chunks rejected, PLTE at most once before IDAT (length
+  a multiple of 3, required for color type 3), tRNS forbidden for the
+  alpha color types 4 and 6.
 - Ogg structure (issue #33): page walk with OggS capture pattern per page,
   version byte 0, segment-table lengths within the data, per-page CRC-32
   (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
@@ -35,6 +49,22 @@ Spec referenced (checked 2026-12-13):
   ints or {index, time} objects (missing index defaults to the entry's
   position, missing time to frametime) with indices in range and times
   positive ints. https://minecraft.wiki/w/Resource_pack#Texture_animation
+- Ogg stream semantics (issue #51, tests/test_ogg_stream_semantics.py):
+  first packet is the >=30-byte Vorbis identification header, BOS only on
+  page one, sequence numbers from 0 incrementing by one, constant serial,
+  continued flag matching the previous page's final segment.
+- Vorbis header packets (issue #63, tests/test_ogg_header_packets.py):
+  packet 2 is the comment header (0x03 + "vorbis") and packet 3 the setup
+  header (0x05 + "vorbis"); a stream ending before packet 3 is truncated.
+- Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
+  paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
+  backslash or non-ASCII entry names are unaddressable by the Java client.
+- Deep JSON nesting (issue #57): Python's recursive JSON scanner raises
+  RecursionError on very deep arrays/objects; every decode site
+  (check_entry, _parse_json feeding pack.mcmeta/sounds.json, and
+  is_animated_mcmeta for .png.mcmeta) must report it as an invalid-JSON
+  ERROR naming the file and continue with later entries, while moderately
+  nested (~100 levels) JSON remains valid.
 """
 import json
 import struct
@@ -88,7 +118,11 @@ def make_ogg(*pages):
     return b"".join(pages)
 
 
-OGG = make_ogg_page(b"\x01vorbis fake header payload")
+# Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
+OGG = make_ogg(
+    make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
 
 
 def valid_pack(**overrides):
@@ -317,11 +351,149 @@ class SoundTests(unittest.TestCase):
         }, "custom/foo")
 
     def test_event_type_entry_is_not_a_file_reference(self):
+        # The event entry names the defined entity.zombie.say event; no
+        # .ogg is needed for the reference itself.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {
+                "entity.zombie.say": {"sounds": ["entity/zombie/say"]},
+                "custom.test": {"sounds": [
+                    {"name": "minecraft:entity.zombie.say", "type": "event"}]},
+            },
+            "assets/minecraft/sounds/entity/zombie/say.ogg": OGG,
+        })
+
+    def test_ghost_event_reference_fails(self):
+        # Bare name defaults to the minecraft namespace, whose sounds.json
+        # is this very file; ghost_event is defined nowhere in it.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "ghost_event", "type": "event"}]}},
+        }, "ghost_event")
+        # Namespaced reference whose target namespace's sounds.json is in
+        # the pack but does not define the named event.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "mymod:ghost.event", "type": "event"}]}},
+            "assets/mymod/sounds.json": {"mymod.event": {"sounds": ["mymod:custom/foo"]}},
+            "assets/mymod/sounds/custom/foo.ogg": OGG,
+        }, "ghost.event", "assets/mymod/sounds.json")
+
+    def test_event_reference_into_namespace_without_sounds_json_passes(self):
+        # No minecraft sounds.json in this pack: vanilla events are
+        # defined elsewhere, so the reference cannot (and must not) fail.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/mymod/sounds.json": {"custom.test": {"sounds": [
+                {"name": "minecraft:entity.zombie.say", "type": "event"}]}},
+        })
         self.assertPasses({
             "pack.mcmeta": valid_pack(),
             "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
-                {"name": "minecraft:entity.zombie.say", "type": "event"}]}},
+                {"name": "otherns:some.event", "type": "event"}]}},
         })
+
+    def test_event_reference_resolves_across_namespaces_in_pack(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "mymod:foo.event", "type": "event"}]}},
+            "assets/mymod/sounds.json": {"foo.event": {"sounds": ["mymod:custom/foo"]}},
+            "assets/mymod/sounds/custom/foo.ogg": OGG,
+        })
+
+    def test_event_entry_without_string_name_fails(self):
+        for entry in ({"type": "event"}, {"name": 123, "type": "event"},
+                      {"name": "", "type": "event"}):
+            with self.subTest(entry=entry):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json":
+                        {"custom.test": {"sounds": [entry]}},
+                }, "'name'")
+
+    def test_bogus_entry_type_fails_even_when_ogg_present(self):
+        for bad_type in ("bogus", 7):
+            with self.subTest(bad_type=bad_type):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "stone", "type": bad_type}]}},
+                    "assets/minecraft/sounds/stone.ogg": OGG,
+                }, "type")
+
+    def test_explicit_file_type_resolves_as_file(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "stone", "type": "file"}]}},
+            "assets/minecraft/sounds/stone.ogg": OGG,
+        })
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "stone", "type": "file"}]}},
+        }, "stone")
+
+    def test_wrong_typed_entry_scalars_fail(self):
+        # Issue #53: the .ogg resolves, so only the scalar type can fail
+        # the entry. bool is not a number/integer, int is not a boolean.
+        for field, bad in (("volume", "loud"), ("pitch", "high"),
+                           ("volume", True), ("pitch", True),
+                           ("weight", "heavy"), ("weight", 1.5),
+                           ("weight", True), ("stream", "yes"),
+                           ("stream", 1)):
+            with self.subTest(field=field, bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "custom/present", field: bad}]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", "custom/present", f"'{field}'")
+
+    def test_wrong_typed_event_scalars_fail(self):
+        for field, bad in (("replace", "yes"), ("replace", 1),
+                           ("subtitle", 123), ("subtitle", True)):
+            with self.subTest(field=field, bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {
+                        field: bad, "sounds": ["custom/present"]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", f"'{field}'")
+
+    def test_correctly_typed_scalars_pass(self):
+        # JSON numbers may be int or float where the spec says number.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {
+                "replace": False,
+                "subtitle": "subtitles.custom.test",
+                "sounds": [
+                    {"name": "custom/present", "volume": 1, "pitch": 0.5,
+                     "weight": 2, "stream": True},
+                    {"name": "custom/present2", "volume": 1.5, "pitch": 2,
+                     "weight": 1, "stream": False},
+                ]}},
+            "assets/minecraft/sounds/custom/present.ogg": OGG,
+            "assets/minecraft/sounds/custom/present2.ogg": OGG,
+        })
+
+    def test_wrong_typed_scalar_on_event_entry_fails(self):
+        # Scalars are checked on dict entries before the type:event
+        # branch resolves the referenced event.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {
+                "entity.zombie.say": {"sounds": ["entity/zombie/say"]},
+                "custom.test": {"sounds": [
+                    {"name": "minecraft:entity.zombie.say", "type": "event",
+                     "pitch": "high"}]},
+            },
+            "assets/minecraft/sounds/entity/zombie/say.ogg": OGG,
+        }, "'pitch'")
 
     def test_trap_path_fails_even_when_oggs_exist(self):
         self.assertFailsWith({
@@ -540,6 +712,107 @@ class PngStructureTest(unittest.TestCase):
         self.assertIn("loose.png", out)
         self.assertIn("IHDR", out)
 
+    # --- IHDR fields / IDAT contents (issue #46) ---
+
+    def make_custom_png(self, *, w=8, h=8, bit_depth=8, color_type=2,
+                        compression=0, filter_=0, interlace=0,
+                        idat_payloads=None, raw=None):
+        """PNG with correct CRCs but caller-chosen IHDR fields / IDAT data.
+        Default raw is only correct for the default 8-bit RGB geometry."""
+        def chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(
+                ">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", w, h, bit_depth, color_type,
+                           compression, filter_, interlace)
+        if idat_payloads is None:
+            if raw is None:
+                raw = (b"\x00" + b"\x01\x02\x03" * w) * h
+            idat_payloads = [zlib.compress(raw)]
+        out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+        for payload in idat_payloads:
+            out += chunk(b"IDAT", payload)
+        return out + chunk(b"IEND", b"")
+
+    def test_ihdr_compression_1_fails(self):
+        self.assertPngFails(self.make_custom_png(compression=1), "IHDR", "compression")
+
+    def test_ihdr_filter_1_fails(self):
+        self.assertPngFails(self.make_custom_png(filter_=1), "IHDR", "filter")
+
+    def test_ihdr_interlace_2_fails(self):
+        self.assertPngFails(self.make_custom_png(interlace=2), "IHDR", "interlace")
+
+    def test_ihdr_bad_color_types_fail(self):
+        for ct in (1, 5):
+            with self.subTest(color_type=ct):
+                self.assertPngFails(self.make_custom_png(color_type=ct),
+                                    "IHDR", "color type")
+
+    def test_ihdr_bit_depth_3_fails(self):
+        self.assertPngFails(self.make_custom_png(bit_depth=3), "IHDR", "bit depth")
+
+    def test_ihdr_bit_depth16_indexed_fails(self):
+        self.assertPngFails(self.make_custom_png(bit_depth=16, color_type=3),
+                            "IHDR", "bit depth")
+
+    def test_idat_not_zlib_fails(self):
+        self.assertPngFails(
+            self.make_custom_png(idat_payloads=[b"not a zlib stream at all"]),
+            "IDAT", "zlib")
+
+    def test_idat_wrong_scanline_length_fails(self):
+        self.assertPngFails(self.make_custom_png(raw=b"\x00\x01\x02\x03"),
+                            "IDAT", "inflated length")
+
+    def test_idat_too_long_fails(self):
+        raw = (b"\x00" + b"\x01\x02\x03" * 8) * 8 + b"\x00"
+        self.assertPngFails(self.make_custom_png(raw=raw), "IDAT", "inflated length")
+
+    def test_empty_idat_fails(self):
+        self.assertPngFails(self.make_custom_png(idat_payloads=[b""]), "IDAT")
+
+    def test_truncated_zlib_fails(self):
+        good = zlib.compress((b"\x00" + b"\x01\x02\x03" * 8) * 8)
+        self.assertPngFails(
+            self.make_custom_png(idat_payloads=[good[:len(good) // 2]]),
+            "IDAT", "zlib")
+
+    def test_valid_split_across_two_idat_chunks_passes(self):
+        compressed = zlib.compress((b"\x00" + b"\x01\x02\x03" * 8) * 8)
+        mid = len(compressed) // 2
+        self.assertPngPasses(self.make_custom_png(
+            idat_payloads=[compressed[:mid], compressed[mid:]]))
+
+    def test_valid_bit_depth1_grayscale_passes(self):
+        # 8 px at 1 bit = 1 data byte per scanline (+ filter byte).
+        self.assertPngPasses(self.make_custom_png(
+            bit_depth=1, color_type=0, raw=(b"\x00\xff") * 8))
+
+    def test_valid_bit_depth16_rgba_passes(self):
+        # 8 px * 4 channels * 2 bytes = 64 data bytes per scanline.
+        self.assertPngPasses(self.make_custom_png(
+            bit_depth=16, color_type=6, raw=(b"\x00" + b"\x00\xff" * 32) * 8))
+
+    def test_valid_interlaced_adam7_passes(self):
+        # 8x8 Adam7 pass sizes (w,h): (1,1) (1,1) (2,1) (2,2) (4,2) (4,4)
+        # (8,4) -> 207 raw bytes, vs 200 non-interlaced.
+        raw = b"".join((b"\x00" + b"\x01\x02\x03" * pw) * ph for pw, ph in
+                       ((1, 1), (1, 1), (2, 1), (2, 2), (4, 2), (4, 4), (8, 4)))
+        self.assertEqual(len(raw), 207)
+        self.assertPngPasses(self.make_custom_png(interlace=1, raw=raw))
+
+    def test_valid_large_png_passes(self):
+        # Inflated size (196,864 bytes) spans several bounded inflate
+        # chunks — guards against dropping data between chunks.
+        raw = (b"\x00" + b"\x01\x02\x03" * 256) * 256
+        self.assertPngPasses(self.make_custom_png(w=256, h=256, raw=raw))
+
+    def test_interlaced_flag_with_noninterlaced_length_fails(self):
+        raw = (b"\x00" + b"\x01\x02\x03" * 8) * 8  # 200 bytes, Adam7 needs 207
+        self.assertPngFails(self.make_custom_png(interlace=1, raw=raw),
+                            "IDAT", "inflated length")
+
 
 class OggStructureTest(unittest.TestCase):
     """Structurally broken OGGs must fail validation (issue #33)."""
@@ -563,15 +836,25 @@ class OggStructureTest(unittest.TestCase):
         result = self.run_ogg(data)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_valid_single_page_passes(self):
+    def test_valid_ogg_passes(self):
         self.assertOggPasses(OGG)
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
-            make_ogg_page(b"first page"), make_ogg_page(b"second page", seq=1)))
+            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(b"audio packet", header_type=0, seq=3)))
 
     def test_valid_empty_body_page_passes(self):
-        self.assertOggPasses(make_ogg_page(b""))
+        # Empty-body page is valid as a later page; the first page must
+        # still carry the Vorbis identification header (issue #51), and
+        # the comment/setup header packets must still follow (issue #63).
+        self.assertOggPasses(make_ogg(
+            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(b"", header_type=0, seq=1),
+            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=3)))
 
     def test_signature_only_fails(self):
         self.assertOggFails(b"OggS", "truncated")
@@ -776,6 +1059,153 @@ class PngMcmetaAnimationTest(unittest.TestCase):
                     "frames": [0, {"index": 1, "time": 3}]}}}
         rc, out = run_validator_loose(good)
         self.assertEqual(rc, 0, out)
+
+
+class EntryNameTest(unittest.TestCase):
+    """Zip entry names the Java client can never address must fail (issue #38).
+
+    A resource location path may only contain lowercase a-z, 0-9 and / . _ -;
+    an uppercase letter, a space, a backslash separator or a non-ASCII
+    character makes the entry unloadable (silent missing texture).
+    """
+
+    def run_entries(self, extra_names):
+        png = make_png(8, 8, (1, 2, 3))
+        with tempfile.TemporaryDirectory() as td:
+            with zipfile.ZipFile(Path(td) / "pack.zip", "w") as zf:
+                zf.writestr("pack.mcmeta", PACK_MCMETA)
+                for name in extra_names:
+                    if "\\" in name:
+                        # ZipInfo/writestr and ZipFile reading fold OS separators
+                        # to "/" (on Windows), so overwrite .filename after
+                        # construction to plant raw backslash bytes in the header.
+                        info = zipfile.ZipInfo(name.replace("\\", "/"))
+                        info.filename = name
+                        zf.writestr(info, png)
+                    else:
+                        zf.writestr(name, png)
+            result = run_validator_dir(td)
+        return result.returncode, result.stdout + result.stderr
+
+    def assertRejectedNaming(self, entry):
+        rc, out = self.run_entries([entry])
+        self.assertEqual(rc, 1, f"expected exit 1 for {entry!r}:\n{out}")
+        self.assertIn(entry, out)
+        self.assertIn("invalid zip entry name", out)
+
+    def test_uppercase_entry_rejected(self):
+        self.assertRejectedNaming("assets/minecraft/textures/block/BadName.png")
+
+    def test_space_entry_rejected(self):
+        self.assertRejectedNaming("assets/minecraft/textures/block/bad name.png")
+
+    def test_backslash_entry_rejected(self):
+        self.assertRejectedNaming("assets\\minecraft\\textures\\block\\x.png")
+
+    def test_non_ascii_entry_rejected(self):
+        self.assertRejectedNaming("assets/minecraft/textures/block/café.png")
+
+    def test_lowercase_names_accepted(self):
+        rc, out = self.run_entries([
+            "assets/minecraft/textures/block/good_name-1.0.png",
+            "assets/minecraft/textures/block/a0.png",
+        ])
+        self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+
+class DeepJsonTest(unittest.TestCase):
+    """Deeply nested JSON must fail as an ERROR, not abort (issue #57).
+
+    Python's recursive JSON scanner raises RecursionError on very deep
+    input. check_entry reports it as invalid JSON; _parse_json (feeding
+    the pack.mcmeta and sounds.json checks) and is_animated_mcmeta must
+    swallow it too, since they re-parse entries check_entry already saw.
+    """
+
+    @staticmethod
+    def nested_array(depth=10000):
+        return ("[" * depth + "1" + "]" * depth).encode()
+
+    @staticmethod
+    def nested_object(depth=5000):
+        return ('{"a":' * depth + "1" + "}" * depth).encode()
+
+    def run_entries(self, entries):
+        with tempfile.TemporaryDirectory() as td:
+            write_zip(Path(td) / "pack.zip", entries)
+            return run_validator_dir(td)
+
+    def assert_error_naming(self, result, *names):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        error_lines = [line for line in result.stdout.splitlines()
+                       if line.startswith("ERROR:")]
+        for name in names:
+            self.assertTrue(
+                any(name in line for line in error_lines),
+                f"expected an ERROR line naming {name}:\n{result.stdout}")
+        return error_lines
+
+    def test_deep_array_in_regular_json_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/deep.json", self.nested_array()),
+        ])
+        self.assert_error_naming(result, "assets/minecraft/items/deep.json")
+
+    def test_deep_object_in_png_mcmeta_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/textures/deep.png.mcmeta", self.nested_object()),
+        ])
+        # Reported once by check_entry; is_animated_mcmeta must not
+        # re-raise (or double-report) when it re-parses the same entry.
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/textures/deep.png.mcmeta")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_pack_mcmeta_fails(self):
+        result = self.run_entries([("pack.mcmeta", self.nested_array())])
+        # Reported once by check_entry; check_pack_mcmeta's _parse_json
+        # must not re-raise when it re-parses pack.mcmeta.
+        error_lines = self.assert_error_naming(result, "pack.mcmeta")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_sounds_json_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/sounds.json", self.nested_array()),
+        ])
+        # check_sounds re-parses via _parse_json after check_entry.
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/sounds.json")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_entry_does_not_mask_second_error(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/deep.json", self.nested_array()),
+            ("assets/minecraft/textures/bad.png", b"not a png"),
+        ])
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/items/deep.json", "bad.png")
+        self.assertEqual(len(error_lines), 2, result.stdout)
+
+    def test_deep_loose_json_fails(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/items/loose_deep.json": self.nested_array()})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("loose_deep.json", out)
+        self.assertIn("ERROR:", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_moderately_nested_json_passes(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/moderate.json", self.nested_array(100)),
+        ])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

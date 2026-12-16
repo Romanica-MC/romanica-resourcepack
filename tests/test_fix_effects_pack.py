@@ -135,6 +135,20 @@ class FixMcmetaTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             fix_effects_pack.fix_mcmeta(mcmeta({"description": "old", "max_format": [88, 0]}))
 
+    def test_refuses_malformed_min_format(self):
+        for value in ("88", {"major": 88}, None, [], ["88", 0],
+                      88.0, True, [88.0, 0], [True, 0], [88, "0"], [88, 0.0]):
+            with self.subTest(min_format=value):
+                with self.assertRaises(SystemExit) as cm:
+                    fix_effects_pack.fix_mcmeta(
+                        mcmeta({"description": "old", "min_format": value}))
+                self.assertIn("min_format", str(cm.exception))
+
+    def test_single_element_list_min_format_is_treated_as_a_major(self):
+        raw = mcmeta({"description": "old", "min_format": [46], "max_format": [88, 0]})
+        out = json.loads(fix_effects_pack.fix_mcmeta(raw))["pack"]
+        self.assertEqual(out["supported_formats"]["min_inclusive"], 46)
+
 
 class PostFixCheckTest(unittest.TestCase):
     def test_check_proves_admission_of_max_format_not_hardcoded_97(self):

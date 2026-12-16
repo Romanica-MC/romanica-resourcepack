@@ -26,6 +26,8 @@ import json
 import sys
 import zipfile
 
+from validate_packs import norm_format
+
 DESCRIPTION = "Romanica EFFECTS Pack v2.0.2"
 
 # Same conversion leftovers build_pack.py drops from the BASE pack.
@@ -51,6 +53,18 @@ def _major(fmt) -> int:
     return fmt[0] if isinstance(fmt, list) else fmt
 
 
+def _min_major(fmt) -> int:
+    # The format-shape rule itself lives in validate_packs.norm_format
+    # (issue #65); anything it rejects is refused rather than guessed at.
+    normed = norm_format(fmt)
+    if normed is None:
+        raise SystemExit(
+            f"pack.mcmeta: min_format {fmt!r} is not an integer or "
+            "[major, minor] integer array; refusing to guess"
+        )
+    return normed[0]
+
+
 def fix_mcmeta(raw: bytes) -> bytes:
     parsed = json.loads(raw.decode("utf-8-sig"))
     pack = parsed.get("pack")
@@ -63,7 +77,7 @@ def fix_mcmeta(raw: bytes) -> bytes:
 
     pack["description"] = DESCRIPTION
     pack["max_format"] = MAX_FORMAT
-    min_major = _major(pack["min_format"])
+    min_major = _min_major(pack["min_format"])
     if min_major < LEGACY_FLOOR:
         pack["supported_formats"] = {"min_inclusive": min_major, "max_inclusive": _major(MAX_FORMAT)}
     else:
