@@ -18,7 +18,9 @@ Spec referenced (checked 2026-12-13):
   https://piston-meta.mojang.com/mc/game/version_manifest_v2.json
 - Minecraft Wiki "sounds.json": file lives at assets/<namespace>/sounds.json;
   sound names are paths under "<namespace>/sounds" without the .ogg
-  extension (namespace defaults to minecraft, "ns:path" overrides);
+  extension (namespace defaults to minecraft, "ns:path" overrides) and
+  the client appends ".ogg" unconditionally, so a name that itself ends
+  in ".ogg" (any case) resolves to a ".ogg.ogg" file (issue #88);
   {"name": ..., "type": "event"} names another sound event, not a file,
   and a sound entry's type is only "file" (the default) or "event". An
   "event" reference resolves against the target namespace's sounds.json
@@ -339,6 +341,38 @@ class SoundTests(unittest.TestCase):
             "assets/minecraft/sounds/custom/present.ogg": OGG,
             "assets/minecraft/sounds/custom/present2.ogg": OGG,
         })
+
+    def test_name_with_ogg_suffix_needs_double_ogg_file(self):
+        # Issue #88: the client appends ".ogg" unconditionally, so a
+        # reference named "custom/play.ogg" resolves to
+        # assets/minecraft/sounds/custom/play.ogg.ogg — never to play.ogg.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["custom/play.ogg"]}},
+            "assets/minecraft/sounds/custom/play.ogg": OGG,
+        }, "custom/play.ogg",
+            "assets/minecraft/sounds/custom/play.ogg.ogg")
+
+    def test_name_with_ogg_suffix_passes_with_double_ogg_file(self):
+        # Issue #88: the one arrangement the client would actually play.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                "custom/play.ogg", {"name": "custom/play2.ogg"}]}},
+            "assets/minecraft/sounds/custom/play.ogg.ogg": OGG,
+            "assets/minecraft/sounds/custom/play2.ogg.ogg": OGG,
+        })
+
+    def test_uppercase_ogg_suffix_is_not_normalised_away(self):
+        # Issue #88: "X.OGG"-style suffixes are not stripped either; the
+        # client appends ".ogg" to the given name verbatim.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["custom/play.OGG"]}},
+            "assets/minecraft/sounds/custom/play.ogg": OGG,
+        }, "assets/minecraft/sounds/custom/play.OGG.ogg")
 
     def test_namespaced_reference_resolves(self):
         self.assertPasses({
