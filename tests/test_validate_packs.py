@@ -24,6 +24,10 @@ Spec referenced (checked 2026-12-13):
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
   IEND terminating the file with no trailing data.
+- PNG IHDR fields + IDAT contents (issue #46, PNG spec IHDR): compression
+  and filter bytes 0, interlace 0/1, color type one of 0/2/3/4/6 with a
+  bit depth legal for that color type; concatenated IDAT inflates as one
+  zlib stream to exactly the raw length for the geometry (incl. Adam7).
 - Ogg structure (issue #33): page walk with OggS capture pattern per page,
   version byte 0, segment-table lengths within the data, per-page CRC-32
   (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
@@ -531,6 +535,107 @@ class PngStructureTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("loose.png", out)
         self.assertIn("IHDR", out)
+
+    # --- IHDR fields / IDAT contents (issue #46) ---
+
+    def make_custom_png(self, *, w=8, h=8, bit_depth=8, color_type=2,
+                        compression=0, filter_=0, interlace=0,
+                        idat_payloads=None, raw=None):
+        """PNG with correct CRCs but caller-chosen IHDR fields / IDAT data.
+        Default raw is only correct for the default 8-bit RGB geometry."""
+        def chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(
+                ">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", w, h, bit_depth, color_type,
+                           compression, filter_, interlace)
+        if idat_payloads is None:
+            if raw is None:
+                raw = (b"\x00" + b"\x01\x02\x03" * w) * h
+            idat_payloads = [zlib.compress(raw)]
+        out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+        for payload in idat_payloads:
+            out += chunk(b"IDAT", payload)
+        return out + chunk(b"IEND", b"")
+
+    def test_ihdr_compression_1_fails(self):
+        self.assertPngFails(self.make_custom_png(compression=1), "IHDR", "compression")
+
+    def test_ihdr_filter_1_fails(self):
+        self.assertPngFails(self.make_custom_png(filter_=1), "IHDR", "filter")
+
+    def test_ihdr_interlace_2_fails(self):
+        self.assertPngFails(self.make_custom_png(interlace=2), "IHDR", "interlace")
+
+    def test_ihdr_bad_color_types_fail(self):
+        for ct in (1, 5):
+            with self.subTest(color_type=ct):
+                self.assertPngFails(self.make_custom_png(color_type=ct),
+                                    "IHDR", "color type")
+
+    def test_ihdr_bit_depth_3_fails(self):
+        self.assertPngFails(self.make_custom_png(bit_depth=3), "IHDR", "bit depth")
+
+    def test_ihdr_bit_depth16_indexed_fails(self):
+        self.assertPngFails(self.make_custom_png(bit_depth=16, color_type=3),
+                            "IHDR", "bit depth")
+
+    def test_idat_not_zlib_fails(self):
+        self.assertPngFails(
+            self.make_custom_png(idat_payloads=[b"not a zlib stream at all"]),
+            "IDAT", "zlib")
+
+    def test_idat_wrong_scanline_length_fails(self):
+        self.assertPngFails(self.make_custom_png(raw=b"\x00\x01\x02\x03"),
+                            "IDAT", "inflated length")
+
+    def test_idat_too_long_fails(self):
+        raw = (b"\x00" + b"\x01\x02\x03" * 8) * 8 + b"\x00"
+        self.assertPngFails(self.make_custom_png(raw=raw), "IDAT", "inflated length")
+
+    def test_empty_idat_fails(self):
+        self.assertPngFails(self.make_custom_png(idat_payloads=[b""]), "IDAT")
+
+    def test_truncated_zlib_fails(self):
+        good = zlib.compress((b"\x00" + b"\x01\x02\x03" * 8) * 8)
+        self.assertPngFails(
+            self.make_custom_png(idat_payloads=[good[:len(good) // 2]]),
+            "IDAT", "zlib")
+
+    def test_valid_split_across_two_idat_chunks_passes(self):
+        compressed = zlib.compress((b"\x00" + b"\x01\x02\x03" * 8) * 8)
+        mid = len(compressed) // 2
+        self.assertPngPasses(self.make_custom_png(
+            idat_payloads=[compressed[:mid], compressed[mid:]]))
+
+    def test_valid_bit_depth1_grayscale_passes(self):
+        # 8 px at 1 bit = 1 data byte per scanline (+ filter byte).
+        self.assertPngPasses(self.make_custom_png(
+            bit_depth=1, color_type=0, raw=(b"\x00\xff") * 8))
+
+    def test_valid_bit_depth16_rgba_passes(self):
+        # 8 px * 4 channels * 2 bytes = 64 data bytes per scanline.
+        self.assertPngPasses(self.make_custom_png(
+            bit_depth=16, color_type=6, raw=(b"\x00" + b"\x00\xff" * 32) * 8))
+
+    def test_valid_interlaced_adam7_passes(self):
+        # 8x8 Adam7 pass sizes (w,h): (1,1) (1,1) (2,1) (2,2) (4,2) (4,4)
+        # (8,4) -> 207 raw bytes, vs 200 non-interlaced.
+        raw = b"".join((b"\x00" + b"\x01\x02\x03" * pw) * ph for pw, ph in
+                       ((1, 1), (1, 1), (2, 1), (2, 2), (4, 2), (4, 4), (8, 4)))
+        self.assertEqual(len(raw), 207)
+        self.assertPngPasses(self.make_custom_png(interlace=1, raw=raw))
+
+    def test_valid_large_png_passes(self):
+        # Inflated size (196,864 bytes) spans several bounded inflate
+        # chunks — guards against dropping data between chunks.
+        raw = (b"\x00" + b"\x01\x02\x03" * 256) * 256
+        self.assertPngPasses(self.make_custom_png(w=256, h=256, raw=raw))
+
+    def test_interlaced_flag_with_noninterlaced_length_fails(self):
+        raw = (b"\x00" + b"\x01\x02\x03" * 8) * 8  # 200 bytes, Adam7 needs 207
+        self.assertPngFails(self.make_custom_png(interlace=1, raw=raw),
+                            "IDAT", "inflated length")
 
 
 class OggStructureTest(unittest.TestCase):
