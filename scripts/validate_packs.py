@@ -27,7 +27,11 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     packets (reassembled across continuation pages) are the Vorbis header
     packets (>=30-byte identification header 0x01 + "vorbis", comment header
     0x03 + "vorbis", setup header 0x05 + "vorbis"), and a stream ending before
-    the third packet completes is truncated; BOS only on the first page,
+    the third packet completes is truncated; the identification header's
+    fixed-offset fields are valid (issue #70: version uint32 LE at offset 7
+    is 0, channels at offset 11 and sample rate uint32 LE at offset 12 are
+    at least 1, framing bit at offset 29 has its LSB set); BOS only on the
+    first page,
     sequence numbers starting at 0 and incrementing by one, a constant serial
     per stream, and the continued-packet flag agreeing with whether the
     previous page ended mid-packet (last segment 255)
@@ -461,7 +465,13 @@ def _ogg_structure_error(data: bytes):
     begin with the three mandatory Vorbis header packets (identification
     0x01 + "vorbis" at least 30 bytes, comment 0x03 + "vorbis", setup
     0x05 + "vorbis"); a stream ending before the third packet completes
-    is truncated. BOS (0x02) marks only the first page; sequence numbers
+    is truncated. The identification header's fixed-offset fields are
+    checked on the reassembled packet (issue #70): version (uint32 LE
+    at offset 7) must be 0, channels (offset 11) and sample rate
+    (uint32 LE at offset 12) must be at least 1, and the framing bit
+    (offset 29) must have its LSB set; the blocksize nibbles and any
+    length past 30 bytes are deliberately not checked. BOS (0x02)
+    marks only the first page; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
     the stream; the continued-packet flag (0x01) on each page must agree
     with whether the previous page ended mid-packet (its last segment
@@ -556,6 +566,37 @@ def _ogg_structure_error(data: bytes):
                                 f"least the {min_len}-byte "
                                 f"header starting with packet type {type_byte} "
                                 f"followed by 'vorbis')")
+                    if header_packets_done == 0:
+                        # Identification-header fixed fields (issue #70),
+                        # checked on the reassembled packet; the check
+                        # above guarantees at least 30 bytes are present.
+                        version, = struct.unpack_from(
+                            "<I", header_packet, 7)
+                        if version != 0:
+                            return (f"invalid Vorbis identification "
+                                    f"header version {version} in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(version at offset 7 must be 0)")
+                        if header_packet[11] == 0:
+                            return (f"invalid Vorbis identification "
+                                    f"header channels 0 in Ogg page "
+                                    f"{page} at offset {pos} (channels "
+                                    f"at offset 11 must be at least 1)")
+                        sample_rate, = struct.unpack_from(
+                            "<I", header_packet, 12)
+                        if sample_rate == 0:
+                            return (f"invalid Vorbis identification "
+                                    f"header sample rate 0 in Ogg page "
+                                    f"{page} at offset {pos} (sample "
+                                    f"rate at offset 12 must be at "
+                                    f"least 1)")
+                        if not (header_packet[29] & 0x01):
+                            return (f"invalid Vorbis identification "
+                                    f"header framing bit clear in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(framing byte "
+                                    f"0x{header_packet[29]:02x} at "
+                                    f"offset 29 must have its LSB set)")
                     header_packets_done += 1
                     header_packet = bytearray()
         prev_ended_mid_packet = bool(segments) and segments[-1] == 255

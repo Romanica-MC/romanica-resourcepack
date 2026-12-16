@@ -31,7 +31,11 @@ VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
 BOS = 0x02
 CONTINUED = 0x01
-VORBIS_ID = b"\x01vorbis" + b"\x00" * 23  # 30-byte id header
+# 30-byte id header with field-valid values (issue #70: version 0 at
+# offset 7, 2 channels at 11, 44100 Hz sample rate at 12, framing bit
+# set at 29; blocksize byte 0xb8 at 28).
+VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
+             + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
 VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
 VORBIS_SETUP = b"\x05vorbis" + b"\x00" * 10
 AUDIO = b"\xf3garbage-audio-packet"
