@@ -10,17 +10,23 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     with non-zero width/height and legal bit-depth/color-type/compression/
     filter/interlace fields, at least one IDAT whose concatenated payload
     inflates as a zlib stream to exactly the raw length the IHDR geometry
-    (dimensions, bit depth, color type, interlace passes) requires, and an
-    IEND with no trailing data
+    (dimensions, bit depth, color type, interlace passes) requires, an
+    IEND with no trailing data, and chunk semantics (issue #58): no unknown
+    critical chunks, PLTE at most once before IDAT with a length that is a
+    multiple of 3 (required for color type 3, forbidden for color types
+    0/4), and tRNS at most once before IDAT and forbidden for the alpha
+    color types 4 and 6
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
-    and stream-semantically a Vorbis stream (issue #51): first packet (reassembled
-    across continuation pages) is the >=30-byte Vorbis identification header
-    (0x01 + "vorbis"), BOS only on the first page, sequence numbers starting
-    at 0 and incrementing by one, a constant serial per stream, and the
-    continued-packet flag agreeing with whether the previous page ended
-    mid-packet (last segment 255)
+    and stream-semantically a Vorbis stream (issues #51, #63): the first three
+    packets (reassembled across continuation pages) are the Vorbis header
+    packets (>=30-byte identification header 0x01 + "vorbis", comment header
+    0x03 + "vorbis", setup header 0x05 + "vorbis"), and a stream ending before
+    the third packet completes is truncated; BOS only on the first page,
+    sequence numbers starting at 0 and incrementing by one, a constant serial
+    per stream, and the continued-packet flag agreeing with whether the
+    previous page ended mid-packet (last segment 255)
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -43,6 +49,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     "event" entry's name must resolve to an event defined in the target
     namespace's sounds.json when that file is in the same pack (references
     into namespaces with no sounds.json here are defined elsewhere).
+    Entry 'volume'/'pitch' must be numbers, 'weight' an integer and
+    'stream' a boolean; event-level 'replace' must be a boolean and
+    'subtitle' a string.
     https://minecraft.wiki/w/Sounds.json
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
@@ -199,11 +208,23 @@ def _png_structure_error(data: bytes):
     0 or 1) and appear once; at least one IDAT and a terminating IEND are
     required, with no data after IEND; the concatenated IDAT payloads must
     inflate to exactly the raw length the IHDR geometry requires.
+
+    Chunk semantics (issue #58): an unknown critical chunk (uppercase
+    first letter, but not IHDR/PLTE/IDAT/IEND) is an error, while unknown
+    ancillary chunks are skipped; PLTE may appear at most once, must
+    precede IDAT, must be a multiple of 3 bytes long (1-256 entries, and
+    at most 2^bit_depth entries for color type 3), is required for color
+    type 3 and forbidden for color types 0 and 4; tRNS may appear at most
+    once, must precede IDAT (and follow PLTE for color type 3), must be
+    2 bytes for color type 0 and 6 for color type 2 (1..256 bytes, not
+    exceeding the palette, for color type 3), and is forbidden for the
+    alpha color types 4 and 6.
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
     pos = len(PNG_SIGNATURE)
-    seen_ihdr = seen_idat = seen_iend = False
+    seen_ihdr = seen_idat = seen_iend = seen_plte = seen_trns = False
+    plte_entries = 0
     ihdr_fields = None  # (width, height, bit_depth, color_type, interlace)
     idat_parts = []
     first = True
@@ -248,6 +269,55 @@ def _png_structure_error(data: bytes):
             seen_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate IHDR chunk"
+        elif ctype == b"PLTE":
+            # ihdr_fields is set: PLTE cannot be the first chunk.
+            bit_depth, color_type = ihdr_fields[2], ihdr_fields[3]
+            if seen_plte:
+                return "duplicate PLTE chunk (PLTE may appear at most once)"
+            if seen_idat:
+                return (f"PLTE chunk must precede IDAT (PLTE at offset {pos} "
+                        f"appears after IDAT)")
+            if color_type in (0, 4):
+                return (f"PLTE chunk is forbidden for color type {color_type} "
+                        f"(PLTE must not appear for color types 0 or 4)")
+            if length % 3:
+                return (f"invalid PLTE chunk length {length} "
+                        f"(length must be a multiple of 3)")
+            if not 3 <= length <= 768:
+                return (f"invalid PLTE chunk length {length} "
+                        f"(expected 3 to 768 bytes, 1 to 256 palette entries)")
+            if color_type == 3 and length // 3 > (1 << bit_depth):
+                return (f"invalid PLTE chunk length {length} "
+                        f"({length // 3} palette entries exceeds the "
+                        f"{1 << bit_depth} entries color type 3 with bit depth "
+                        f"{bit_depth} can address)")
+            seen_plte = True
+            plte_entries = length // 3
+        elif ctype == b"tRNS":
+            color_type = ihdr_fields[3]
+            if color_type in (4, 6):
+                return (f"tRNS chunk is forbidden for color type {color_type} "
+                        f"(the alpha color types 4 and 6 must not carry tRNS)")
+            if seen_trns:
+                return "duplicate tRNS chunk (tRNS may appear at most once)"
+            if seen_idat:
+                return (f"tRNS chunk must precede IDAT (tRNS at offset {pos} "
+                        f"appears after IDAT)")
+            if color_type == 0 and length != 2:
+                return (f"invalid tRNS chunk length {length} for color type 0 "
+                        f"(expected 2)")
+            if color_type == 2 and length != 6:
+                return (f"invalid tRNS chunk length {length} for color type 2 "
+                        f"(expected 6)")
+            if color_type == 3:
+                if not seen_plte:
+                    return ("tRNS chunk must appear after PLTE for color type 3 "
+                            f"(tRNS at offset {pos} precedes any PLTE chunk)")
+                if not 1 <= length <= plte_entries:
+                    return (f"invalid tRNS chunk length {length} for color type 3 "
+                            f"(expected 1 to {plte_entries} bytes, at most the "
+                            f"number of PLTE palette entries)")
+            seen_trns = True
         elif ctype == b"IDAT":
             seen_idat = True
             idat_parts.append(payload)
@@ -257,6 +327,12 @@ def _png_structure_error(data: bytes):
             seen_iend = True
             pos = end
             break
+        elif 65 <= ctype[0] <= 90:
+            # Uppercase first letter = critical; the known critical chunks
+            # (IHDR/PLTE/IDAT/IEND) are handled above. Unknown ancillary
+            # chunks (lowercase first letter) fall through and are skipped.
+            return (f"unknown critical chunk {ctype.decode()} at offset {pos} "
+                    f"(critical chunks must be IHDR, PLTE, IDAT or IEND)")
         first = False
         pos = end
     if not seen_ihdr:
@@ -268,6 +344,9 @@ def _png_structure_error(data: bytes):
     if pos != len(data):
         return "trailing data after IEND chunk"
     width, height, bit_depth, color_type, interlace = ihdr_fields
+    if color_type == 3 and not seen_plte:
+        return ("missing PLTE chunk (PLTE is required for color type 3 "
+                "indexed-color images)")
     expected = _expected_inflated_len(width, height, bit_depth, color_type, interlace)
     inflated, problem = _inflate_idat(b"".join(idat_parts), expected)
     if problem is not None:
@@ -281,6 +360,20 @@ def _png_structure_error(data: bytes):
 
 VORBIS_ID_HEADER_PREFIX = b"\x01vorbis"
 VORBIS_ID_HEADER_LEN = 30  # packet type (1) + "vorbis" (6) + header fields (23)
+VORBIS_COMMENT_HEADER_PREFIX = b"\x03vorbis"
+VORBIS_SETUP_HEADER_PREFIX = b"\x05vorbis"
+# The three mandatory Vorbis header packets, in order: (prefix, minimum
+# length, ordinal, name, packet-type byte as shown in error messages).
+# Only the type+magic prefix is checked; the comment/setup header bodies
+# need a Vorbis decoder to parse and are out of scope (issue #63).
+VORBIS_HEADER_PACKETS = (
+    (VORBIS_ID_HEADER_PREFIX, VORBIS_ID_HEADER_LEN, "first",
+     "identification header", "0x01"),
+    (VORBIS_COMMENT_HEADER_PREFIX, len(VORBIS_COMMENT_HEADER_PREFIX), "second",
+     "comment header", "0x03"),
+    (VORBIS_SETUP_HEADER_PREFIX, len(VORBIS_SETUP_HEADER_PREFIX), "third",
+     "setup header", "0x05"),
+)
 OGG_FLAG_CONTINUED = 0x01
 OGG_FLAG_BOS = 0x02
 
@@ -295,13 +388,16 @@ def _ogg_structure_error(data: bytes):
     trailing bytes that do not form a complete page are an error.
     Structural errors are reported before semantic ones on the same page.
 
-    Stream semantics (issue #51): the first packet, reassembled across
-    continuation pages until a segment below 255 terminates it, must be at
-    least the 30-byte Vorbis identification header (0x01 + "vorbis"); BOS
-    (0x02) marks only the first page; sequence numbers start at 0 and
-    increment by one per page; the serial is constant for the stream; the
-    continued-packet flag (0x01) on each page must agree with whether the
-    previous page ended mid-packet (its last segment being 255).
+    Stream semantics (issues #51, #63): packets, reassembled across
+    continuation pages until a segment below 255 terminates them, must
+    begin with the three mandatory Vorbis header packets (identification
+    0x01 + "vorbis" at least 30 bytes, comment 0x03 + "vorbis", setup
+    0x05 + "vorbis"); a stream ending before the third packet completes
+    is truncated. BOS (0x02) marks only the first page; sequence numbers
+    start at 0 and increment by one per page; the serial is constant for
+    the stream; the continued-packet flag (0x01) on each page must agree
+    with whether the previous page ended mid-packet (its last segment
+    being 255).
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
@@ -310,8 +406,8 @@ def _ogg_structure_error(data: bytes):
     first_serial = None
     expected_seq = 0
     prev_ended_mid_packet = False
-    first_packet = bytearray()
-    first_packet_done = False
+    header_packet = bytearray()
+    header_packets_done = 0  # mandatory header packets completed so far (of 3)
     while pos < len(data):
         if len(data) - pos < OGG_PAGE_HEADER_LEN:
             return (f"truncated Ogg page {page} at offset {pos} "
@@ -372,35 +468,54 @@ def _ogg_structure_error(data: bytes):
                     f"in Ogg page {page} at offset {pos}: flag is "
                     f"{'set' if is_continued else 'clear'} but the previous "
                     f"page {'ended mid-packet' if prev_ended_mid_packet else 'did not end mid-packet'}")
-        if not first_packet_done:
+        if header_packets_done < len(VORBIS_HEADER_PACKETS):
             body = data[header_end:page_end]
             offset = 0
             for seg_len in segments:
-                first_packet += body[offset:offset + seg_len]
+                if header_packets_done >= len(VORBIS_HEADER_PACKETS):
+                    break  # remaining packets on this page are audio data
+                header_packet += body[offset:offset + seg_len]
                 offset += seg_len
                 if seg_len < 255:  # segment below 255 terminates the packet
-                    if (len(first_packet) < VORBIS_ID_HEADER_LEN
-                            or not first_packet.startswith(
-                                VORBIS_ID_HEADER_PREFIX)):
-                        return (f"first packet is not the Vorbis "
-                                f"identification header in Ogg page {page} "
+                    prefix, min_len, ordinal, name, type_byte = (
+                        VORBIS_HEADER_PACKETS[header_packets_done])
+                    if (len(header_packet) < min_len
+                            or not header_packet.startswith(prefix)):
+                        return (f"{ordinal} packet is not the Vorbis "
+                                f"{name} in Ogg page {page} "
                                 f"at offset {pos} (packet is "
-                                f"{len(first_packet)} bytes, expected at "
-                                f"least the {VORBIS_ID_HEADER_LEN}-byte "
-                                f"header starting with packet type 0x01 "
+                                f"{len(header_packet)} bytes, expected at "
+                                f"least the {min_len}-byte "
+                                f"header starting with packet type {type_byte} "
                                 f"followed by 'vorbis')")
-                    first_packet_done = True
-                    break
+                    header_packets_done += 1
+                    header_packet = bytearray()
         prev_ended_mid_packet = bool(segments) and segments[-1] == 255
         expected_seq = (expected_seq + 1) & 0xFFFFFFFF
         pos = page_end
         page += 1
     if page == 0:
         return "not an Ogg file (missing OggS header)"
-    if not first_packet_done:
+    if header_packets_done == 0:
         return (f"first packet is shorter than the {VORBIS_ID_HEADER_LEN}-byte "
                 f"Vorbis identification header (incomplete first packet of "
-                f"{len(first_packet)} bytes at end of stream)")
+                f"{len(header_packet)} bytes at end of stream)")
+    if header_packets_done < len(VORBIS_HEADER_PACKETS):
+        _, min_len, ordinal, name, type_byte = (
+            VORBIS_HEADER_PACKETS[header_packets_done])
+        if header_packet:
+            return (f"truncated Vorbis stream: incomplete {ordinal} packet "
+                    f"(Vorbis {name} of {len(header_packet)} bytes at end "
+                    f"of stream, expected at least the {min_len}-byte header "
+                    f"starting with packet type {type_byte} followed by "
+                    f"'vorbis'; a Vorbis stream begins with identification, "
+                    f"comment and setup header packets)")
+        return (f"truncated Vorbis stream: ended after "
+                f"{header_packets_done} complete packet(s), missing "
+                f"{ordinal} packet (Vorbis {name}, expected at least the "
+                f"{min_len}-byte header starting with packet type "
+                f"{type_byte} followed by 'vorbis'; a Vorbis stream begins "
+                f"with identification, comment and setup header packets)")
     return None
 
 
@@ -412,7 +527,7 @@ def check_entry(where: str, name: str, data: bytes) -> None:
             data = data[3:]
         try:
             json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
             errors.append(f"{where}: {name}: invalid JSON ({e})")
     elif lower.endswith(".png"):
         problem = _png_structure_error(data)
@@ -428,34 +543,47 @@ def _is_int(value) -> bool:
     return type(value) is int  # bool is an int subclass; it is not a format
 
 
+def _is_number(value) -> bool:
+    return type(value) in (int, float)  # bool excluded: type(True) is bool
+
+
 def _parse_json(data: bytes):
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None  # already reported by check_entry
 
 
-def _norm_format(where: str, field: str, value, is_max: bool, label=None):
-    """(major, minor, explicit_minor) or None (error already recorded)."""
-    shape = f"{label or f'pack.{field}'} must be an integer or [major, minor] integer array"
+def norm_format(value, is_max: bool = False):
+    """(major, minor, explicit_minor) or None if not a legal format shape.
+
+    The single implementation of the integer-or-[major, minor] rule,
+    shared with fix_effects_pack (issue #65). Pure: callers report a
+    None result their own way. Scalar/[major] min means minor 0;
+    scalar/[major] max means ANY_MINOR.
+    """
     if _is_int(value):
-        if value < 1:
-            errors.append(f"{where}: {shape}, got {value!r}")
-            return None
-        return (value, ANY_MINOR if is_max else 0, False)
+        return (value, ANY_MINOR if is_max else 0, False) if value >= 1 else None
     if isinstance(value, list):
         if not (1 <= len(value) <= 2) or any(
                 not _is_int(v) or v < (1 if i == 0 else 0)
                 for i, v in enumerate(value)):
-            errors.append(f"{where}: {shape}, got {value!r}")
             return None
         if len(value) == 1:
             return (value[0], ANY_MINOR if is_max else 0, False)
         return (value[0], value[1], True)
-    errors.append(f"{where}: {shape}, got {value!r}")
     return None
+
+
+def _norm_format(where: str, field: str, value, is_max: bool, label=None):
+    """(major, minor, explicit_minor) or None (error already recorded)."""
+    result = norm_format(value, is_max)
+    if result is None:
+        shape = f"{label or f'pack.{field}'} must be an integer or [major, minor] integer array"
+        errors.append(f"{where}: {shape}, got {value!r}")
+    return result
 
 
 def _norm_supported(where: str, value, label="pack.supported_formats"):
@@ -662,6 +790,38 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
                 f"pack's feature floor {floor} ({why})")
 
 
+def _check_sound_event_scalars(where: str, name: str, event: str,
+                               definition: dict) -> None:
+    if "replace" in definition and type(definition["replace"]) is not bool:
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"'replace' must be a boolean, got {definition['replace']!r}")
+    if "subtitle" in definition and not isinstance(definition["subtitle"], str):
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"'subtitle' must be a string, got {definition['subtitle']!r}")
+
+
+def _check_sound_entry_scalars(where: str, name: str, event: str,
+                               entry: dict) -> None:
+    for field in ("volume", "pitch"):
+        if field in entry and not _is_number(entry[field]):
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: '{field}' must be a number, "
+                f"got {entry[field]!r}")
+    if "weight" in entry and not _is_int(entry["weight"]):
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"sound entry {entry!r}: 'weight' must be an integer, "
+            f"got {entry['weight']!r}")
+    if "stream" in entry and type(entry["stream"]) is not bool:
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"sound entry {entry!r}: 'stream' must be a boolean, "
+            f"got {entry['stream']!r}")
+
+
 def check_sounds(where: str, entries: dict) -> None:
     """entries: name -> bytes for one pack (zip contents or loose tree)."""
     # Events defined per namespace by the sounds.json files in this pack,
@@ -697,6 +857,7 @@ def check_sounds(where: str, entries: dict) -> None:
                 errors.append(
                     f"{where}: {name}: sounds.json sound event {event!r} must be an object")
                 continue
+            _check_sound_event_scalars(where, name, event, definition)
             sounds = definition.get("sounds", [])
             if not isinstance(sounds, list):
                 errors.append(
@@ -705,6 +866,7 @@ def check_sounds(where: str, entries: dict) -> None:
                 continue
             for entry in sounds:
                 if isinstance(entry, dict):
+                    _check_sound_entry_scalars(where, name, event, entry)
                     entry_type = entry.get("type", "file")
                     if entry_type not in ("file", "event"):
                         errors.append(
@@ -764,7 +926,7 @@ def is_animated_mcmeta(name: str, data: bytes) -> bool:
         return False
     try:
         parsed = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return False
     return isinstance(parsed, dict) and "animation" in parsed
 

@@ -23,7 +23,9 @@ Spec referenced (checked 2026-12-13):
   and a sound entry's type is only "file" (the default) or "event". An
   "event" reference resolves against the target namespace's sounds.json
   when that file is in the pack; namespaces with no sounds.json in the
-  pack define events elsewhere (issue #41).
+  pack define events elsewhere (issue #41). Entry volume/pitch are
+  numbers, weight is an integer, stream and event-level replace are
+  booleans, and event-level subtitle is a string (issue #53).
   https://minecraft.wiki/w/Sounds.json
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
@@ -32,6 +34,10 @@ Spec referenced (checked 2026-12-13):
   and filter bytes 0, interlace 0/1, color type one of 0/2/3/4/6 with a
   bit depth legal for that color type; concatenated IDAT inflates as one
   zlib stream to exactly the raw length for the geometry (incl. Adam7).
+- PNG chunk semantics (issue #58, tests/test_png_chunk_semantics.py):
+  unknown critical chunks rejected, PLTE at most once before IDAT (length
+  a multiple of 3, required for color type 3), tRNS forbidden for the
+  alpha color types 4 and 6.
 - Ogg structure (issue #33): page walk with OggS capture pattern per page,
   version byte 0, segment-table lengths within the data, per-page CRC-32
   (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
@@ -39,9 +45,18 @@ Spec referenced (checked 2026-12-13):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
   continued flag matching the previous page's final segment.
+- Vorbis header packets (issue #63, tests/test_ogg_header_packets.py):
+  packet 2 is the comment header (0x03 + "vorbis") and packet 3 the setup
+  header (0x05 + "vorbis"); a stream ending before packet 3 is truncated.
 - Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
   paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
   backslash or non-ASCII entry names are unaddressable by the Java client.
+- Deep JSON nesting (issue #57): Python's recursive JSON scanner raises
+  RecursionError on very deep arrays/objects; every decode site
+  (check_entry, _parse_json feeding pack.mcmeta/sounds.json, and
+  is_animated_mcmeta for .png.mcmeta) must report it as an invalid-JSON
+  ERROR naming the file and continue with later entries, while moderately
+  nested (~100 levels) JSON remains valid.
 """
 import json
 import struct
@@ -95,7 +110,11 @@ def make_ogg(*pages):
     return b"".join(pages)
 
 
-OGG = make_ogg_page(b"\x01vorbis" + b"\x00" * 23)  # 30-byte Vorbis id header
+# Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
+OGG = make_ogg(
+    make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
 
 
 def valid_pack(**overrides):
@@ -409,6 +428,64 @@ class SoundTests(unittest.TestCase):
             "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
                 {"name": "stone", "type": "file"}]}},
         }, "stone")
+
+    def test_wrong_typed_entry_scalars_fail(self):
+        # Issue #53: the .ogg resolves, so only the scalar type can fail
+        # the entry. bool is not a number/integer, int is not a boolean.
+        for field, bad in (("volume", "loud"), ("pitch", "high"),
+                           ("volume", True), ("pitch", True),
+                           ("weight", "heavy"), ("weight", 1.5),
+                           ("weight", True), ("stream", "yes"),
+                           ("stream", 1)):
+            with self.subTest(field=field, bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "custom/present", field: bad}]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", "custom/present", f"'{field}'")
+
+    def test_wrong_typed_event_scalars_fail(self):
+        for field, bad in (("replace", "yes"), ("replace", 1),
+                           ("subtitle", 123), ("subtitle", True)):
+            with self.subTest(field=field, bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {
+                        field: bad, "sounds": ["custom/present"]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", f"'{field}'")
+
+    def test_correctly_typed_scalars_pass(self):
+        # JSON numbers may be int or float where the spec says number.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {
+                "replace": False,
+                "subtitle": "subtitles.custom.test",
+                "sounds": [
+                    {"name": "custom/present", "volume": 1, "pitch": 0.5,
+                     "weight": 2, "stream": True},
+                    {"name": "custom/present2", "volume": 1.5, "pitch": 2,
+                     "weight": 1, "stream": False},
+                ]}},
+            "assets/minecraft/sounds/custom/present.ogg": OGG,
+            "assets/minecraft/sounds/custom/present2.ogg": OGG,
+        })
+
+    def test_wrong_typed_scalar_on_event_entry_fails(self):
+        # Scalars are checked on dict entries before the type:event
+        # branch resolves the referenced event.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {
+                "entity.zombie.say": {"sounds": ["entity/zombie/say"]},
+                "custom.test": {"sounds": [
+                    {"name": "minecraft:entity.zombie.say", "type": "event",
+                     "pitch": "high"}]},
+            },
+            "assets/minecraft/sounds/entity/zombie/say.ogg": OGG,
+        }, "'pitch'")
 
     def test_trap_path_fails_even_when_oggs_exist(self):
         self.assertFailsWith({
@@ -751,20 +828,25 @@ class OggStructureTest(unittest.TestCase):
         result = self.run_ogg(data)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_valid_single_page_passes(self):
+    def test_valid_ogg_passes(self):
         self.assertOggPasses(OGG)
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
             make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
-            make_ogg_page(b"second page", header_type=0, seq=1)))
+            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(b"audio packet", header_type=0, seq=3)))
 
     def test_valid_empty_body_page_passes(self):
         # Empty-body page is valid as a later page; the first page must
-        # still carry the Vorbis identification header (issue #51).
+        # still carry the Vorbis identification header (issue #51), and
+        # the comment/setup header packets must still follow (issue #63).
         self.assertOggPasses(make_ogg(
             make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
-            make_ogg_page(b"", header_type=0, seq=1)))
+            make_ogg_page(b"", header_type=0, seq=1),
+            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=3)))
 
     def test_signature_only_fails(self):
         self.assertOggFails(b"OggS", "truncated")
@@ -859,6 +941,101 @@ class EntryNameTest(unittest.TestCase):
             "assets/minecraft/textures/block/a0.png",
         ])
         self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+
+class DeepJsonTest(unittest.TestCase):
+    """Deeply nested JSON must fail as an ERROR, not abort (issue #57).
+
+    Python's recursive JSON scanner raises RecursionError on very deep
+    input. check_entry reports it as invalid JSON; _parse_json (feeding
+    the pack.mcmeta and sounds.json checks) and is_animated_mcmeta must
+    swallow it too, since they re-parse entries check_entry already saw.
+    """
+
+    @staticmethod
+    def nested_array(depth=10000):
+        return ("[" * depth + "1" + "]" * depth).encode()
+
+    @staticmethod
+    def nested_object(depth=5000):
+        return ('{"a":' * depth + "1" + "}" * depth).encode()
+
+    def run_entries(self, entries):
+        with tempfile.TemporaryDirectory() as td:
+            write_zip(Path(td) / "pack.zip", entries)
+            return run_validator_dir(td)
+
+    def assert_error_naming(self, result, *names):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        error_lines = [line for line in result.stdout.splitlines()
+                       if line.startswith("ERROR:")]
+        for name in names:
+            self.assertTrue(
+                any(name in line for line in error_lines),
+                f"expected an ERROR line naming {name}:\n{result.stdout}")
+        return error_lines
+
+    def test_deep_array_in_regular_json_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/deep.json", self.nested_array()),
+        ])
+        self.assert_error_naming(result, "assets/minecraft/items/deep.json")
+
+    def test_deep_object_in_png_mcmeta_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/textures/deep.png.mcmeta", self.nested_object()),
+        ])
+        # Reported once by check_entry; is_animated_mcmeta must not
+        # re-raise (or double-report) when it re-parses the same entry.
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/textures/deep.png.mcmeta")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_pack_mcmeta_fails(self):
+        result = self.run_entries([("pack.mcmeta", self.nested_array())])
+        # Reported once by check_entry; check_pack_mcmeta's _parse_json
+        # must not re-raise when it re-parses pack.mcmeta.
+        error_lines = self.assert_error_naming(result, "pack.mcmeta")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_sounds_json_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/sounds.json", self.nested_array()),
+        ])
+        # check_sounds re-parses via _parse_json after check_entry.
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/sounds.json")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_entry_does_not_mask_second_error(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/deep.json", self.nested_array()),
+            ("assets/minecraft/textures/bad.png", b"not a png"),
+        ])
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/items/deep.json", "bad.png")
+        self.assertEqual(len(error_lines), 2, result.stdout)
+
+    def test_deep_loose_json_fails(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/items/loose_deep.json": self.nested_array()})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("loose_deep.json", out)
+        self.assertIn("ERROR:", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_moderately_nested_json_passes(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/moderate.json", self.nested_array(100)),
+        ])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
