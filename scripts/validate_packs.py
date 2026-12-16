@@ -432,25 +432,34 @@ def _parse_json(data: bytes):
         return None  # already reported by check_entry
 
 
-def _norm_format(where: str, field: str, value, is_max: bool):
-    """(major, minor, explicit_minor) or None (error already recorded)."""
-    shape = f"pack.{field} must be an integer or [major, minor] integer array"
+def norm_format(value, is_max: bool = False):
+    """(major, minor, explicit_minor) or None if not a legal format shape.
+
+    The single implementation of the integer-or-[major, minor] rule,
+    shared with fix_effects_pack (issue #65). Pure: callers report a
+    None result their own way. Scalar/[major] min means minor 0;
+    scalar/[major] max means ANY_MINOR.
+    """
     if _is_int(value):
-        if value < 1:
-            errors.append(f"{where}: {shape}, got {value!r}")
-            return None
-        return (value, ANY_MINOR if is_max else 0, False)
+        return (value, ANY_MINOR if is_max else 0, False) if value >= 1 else None
     if isinstance(value, list):
         if not (1 <= len(value) <= 2) or any(
                 not _is_int(v) or v < (1 if i == 0 else 0)
                 for i, v in enumerate(value)):
-            errors.append(f"{where}: {shape}, got {value!r}")
             return None
         if len(value) == 1:
             return (value[0], ANY_MINOR if is_max else 0, False)
         return (value[0], value[1], True)
-    errors.append(f"{where}: {shape}, got {value!r}")
     return None
+
+
+def _norm_format(where: str, field: str, value, is_max: bool):
+    """(major, minor, explicit_minor) or None (error already recorded)."""
+    result = norm_format(value, is_max)
+    if result is None:
+        shape = f"pack.{field} must be an integer or [major, minor] integer array"
+        errors.append(f"{where}: {shape}, got {value!r}")
+    return result
 
 
 def _norm_supported(where: str, value):
