@@ -46,9 +46,32 @@ def dropped(name: str) -> bool:
     return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
 
 
+def _is_int(value) -> bool:
+    return type(value) is int  # bool is an int subclass; it is not a format
+
+
 def _major(fmt) -> int:
     # min/max_format may be an int or [major, minor]; both mean that major.
     return fmt[0] if isinstance(fmt, list) else fmt
+
+
+def _min_major(fmt) -> int:
+    # Same shape the validator accepts: an int or [major] / [major, minor]
+    # integer array. Anything else is refused rather than guessed at.
+    if _is_int(fmt) and fmt >= 1:
+        return fmt
+    if (
+        isinstance(fmt, list)
+        and 1 <= len(fmt) <= 2
+        and all(_is_int(v) for v in fmt)
+        and fmt[0] >= 1
+        and (len(fmt) == 1 or fmt[1] >= 0)
+    ):
+        return fmt[0]
+    raise SystemExit(
+        f"pack.mcmeta: min_format {fmt!r} is not an integer or "
+        "[major, minor] integer array; refusing to guess"
+    )
 
 
 def fix_mcmeta(raw: bytes) -> bytes:
@@ -63,7 +86,7 @@ def fix_mcmeta(raw: bytes) -> bytes:
 
     pack["description"] = DESCRIPTION
     pack["max_format"] = MAX_FORMAT
-    min_major = _major(pack["min_format"])
+    min_major = _min_major(pack["min_format"])
     if min_major < LEGACY_FLOOR:
         pack["supported_formats"] = {"min_inclusive": min_major, "max_inclusive": _major(MAX_FORMAT)}
     else:
