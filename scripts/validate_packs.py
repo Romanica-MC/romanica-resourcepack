@@ -36,7 +36,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     header's
     fixed-offset fields are valid (issue #70: version uint32 LE at offset 7
     is 0, channels at offset 11 and sample rate uint32 LE at offset 12 are
-    at least 1, framing bit at offset 29 has its LSB set); BOS only on the
+    at least 1, blocksize byte at offset 28 has both exponents in 6..13
+    with blocksize_0 <= blocksize_1 per issue #99, framing bit at offset
+    29 has its LSB set); BOS only on the
     first page,
     sequence numbers starting at 0 and incrementing by one, a constant serial
     per stream, and the continued-packet flag agreeing with whether the
@@ -567,9 +569,11 @@ def _ogg_structure_error(data: bytes):
     is truncated. The identification header's fixed-offset fields are
     checked on the reassembled packet (issue #70): version (uint32 LE
     at offset 7) must be 0, channels (offset 11) and sample rate
-    (uint32 LE at offset 12) must be at least 1, and the framing bit
-    (offset 29) must have its LSB set; the blocksize nibbles and any
-    length past 30 bytes are deliberately not checked. BOS (0x02)
+    (uint32 LE at offset 12) must be at least 1, the blocksize byte
+    (offset 28) must have both exponents in 6..13 with blocksize_0's
+    exponent not exceeding blocksize_1's (issue #99), and the framing
+    bit (offset 29) must have its LSB set; any length past 30 bytes is
+    deliberately not checked. BOS (0x02)
     marks only the first page; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
     the stream; the continued-packet flag (0x01) on each page must agree
@@ -689,6 +693,32 @@ def _ogg_structure_error(data: bytes):
                                     f"{page} at offset {pos} (sample "
                                     f"rate at offset 12 must be at "
                                     f"least 1)")
+                        # Blocksize byte (issue #99): low nibble is
+                        # blocksize_0's exponent, high nibble blocksize_1's;
+                        # each final blocksize is 2^exponent samples.
+                        blocksize_byte = header_packet[28]
+                        blocksize_0_exp = blocksize_byte & 0x0F
+                        blocksize_1_exp = (blocksize_byte >> 4) & 0x0F
+                        if not (6 <= blocksize_0_exp <= 13
+                                and 6 <= blocksize_1_exp <= 13):
+                            return (f"invalid Vorbis identification "
+                                    f"header blocksize byte "
+                                    f"0x{blocksize_byte:02x} in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(blocksize exponents "
+                                    f"{blocksize_0_exp}/{blocksize_1_exp} "
+                                    f"at offset 28 must be in 6..13, "
+                                    f"i.e. 64..8192 samples)")
+                        if blocksize_0_exp > blocksize_1_exp:
+                            return (f"invalid Vorbis identification "
+                                    f"header blocksize order in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(blocksize_0 exponent "
+                                    f"{blocksize_0_exp} at offset 28 "
+                                    f"must not exceed blocksize_1 "
+                                    f"exponent {blocksize_1_exp}: "
+                                    f"blocksize_0 must be less than or "
+                                    f"equal to blocksize_1)")
                         if not (header_packet[29] & 0x01):
                             return (f"invalid Vorbis identification "
                                     f"header framing bit clear in Ogg "
