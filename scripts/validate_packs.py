@@ -18,8 +18,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     color types 4 and 6, and ancillary singletons (issue #73: gAMA, cHRM,
     iCCP, sBIT, sRGB, bKGD, hIST, pHYs and tIME at most once each, bKGD
     after PLTE when PLTE is present and before IDAT, hIST after PLTE and
-    before IDAT); chunk ordering (issue #64): the IDAT chunks must
-    be consecutive, with no other chunk between them
+    before IDAT), with spec payload shapes (issue #74: gAMA 4 bytes, sRGB
+    1 byte with intent 0-3, cHRM 32 bytes, pHYs 9 bytes with unit 0/1,
+    tIME 7 bytes, bKGD length by color type, sBIT length by channel
+    count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated name plus a
+    zero compression byte); chunk ordering (issue #64): the IDAT chunks
+    must be consecutive, with no other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -275,6 +279,15 @@ def _png_structure_error(data: bytes):
     IDAT and follow PLTE when a PLTE chunk is present (a bKGD seen before
     any PLTE is an error only once a PLTE does appear), and hIST must
     follow PLTE and precede IDAT.
+
+    Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
+    1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
+    9 bytes with unit specifier 0 or 1, tIME is 7 bytes, bKGD is
+    2 bytes for color type 0 / 1 for color type 3 / 6 for color types
+    2, 4 and 6, sBIT is one byte per channel of the color type, hIST
+    is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
+    non-empty profile name followed by a compression-method byte
+    that must be 0 (the profile data itself is not inflated).
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
@@ -396,6 +409,11 @@ def _png_structure_error(data: bytes):
                     # Legal only if no PLTE chunk appears later; the PLTE
                     # branch above rejects it if one does.
                     bkgd_before_plte = pos
+                expected = {0: 2, 3: 1}.get(ihdr_fields[3], 6)
+                if length != expected:
+                    return (f"invalid bKGD chunk length {length} for "
+                            f"color type {ihdr_fields[3]} (expected "
+                            f"{expected} bytes)")
             elif ctype == b"hIST":
                 if seen_idat:
                     return (f"hIST chunk must precede IDAT (hIST at offset "
@@ -403,6 +421,56 @@ def _png_structure_error(data: bytes):
                 if not seen_plte:
                     return (f"hIST chunk must appear after PLTE (hIST at "
                             f"offset {pos} precedes any PLTE chunk)")
+                if length != 2 * plte_entries:
+                    return (f"invalid hIST chunk length {length} "
+                            f"(expected {2 * plte_entries} bytes, 2 per "
+                            f"PLTE entry for {plte_entries} entries)")
+            elif ctype == b"gAMA":
+                if length != 4:
+                    return (f"invalid gAMA chunk length {length} "
+                            f"(expected 4)")
+            elif ctype == b"sRGB":
+                if length != 1:
+                    return (f"invalid sRGB chunk length {length} "
+                            f"(expected 1)")
+                if payload[0] > 3:
+                    return (f"invalid sRGB rendering intent {payload[0]} "
+                            f"(expected 0 to 3)")
+            elif ctype == b"cHRM":
+                if length != 32:
+                    return (f"invalid cHRM chunk length {length} "
+                            f"(expected 32)")
+            elif ctype == b"pHYs":
+                if length != 9:
+                    return (f"invalid pHYs chunk length {length} "
+                            f"(expected 9)")
+                if payload[8] not in (0, 1):
+                    return (f"invalid pHYs unit specifier {payload[8]} "
+                            f"(expected 0 or 1)")
+            elif ctype == b"tIME":
+                if length != 7:
+                    return (f"invalid tIME chunk length {length} "
+                            f"(expected 7)")
+            elif ctype == b"sBIT":
+                expected = PNG_CHANNELS[ihdr_fields[3]]
+                if length != expected:
+                    return (f"invalid sBIT chunk length {length} for "
+                            f"color type {ihdr_fields[3]} (expected "
+                            f"{expected} bytes, one per channel)")
+            elif ctype == b"iCCP":
+                nul = payload.find(b"\x00")
+                if nul < 0:
+                    return ("invalid iCCP chunk (profile name is not "
+                            "NUL-terminated)")
+                if nul == 0:
+                    return ("invalid iCCP chunk (profile name must not "
+                            "be empty)")
+                if nul + 1 >= length:
+                    return ("invalid iCCP chunk (missing compression "
+                            "method byte after profile name)")
+                if payload[nul + 1] != 0:
+                    return (f"invalid iCCP compression method "
+                            f"{payload[nul + 1]} (expected 0)")
             seen_singletons.add(ctype)
         elif ctype == b"IDAT":
             if idat_gap is not None:
