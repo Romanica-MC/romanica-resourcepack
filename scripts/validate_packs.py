@@ -39,6 +39,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     namespace's sounds.json when that file is in the same pack (references
     into namespaces with no sounds.json here are defined elsewhere).
     https://minecraft.wiki/w/Sounds.json
+  - each zip entry name is addressable as a resource location (lowercase a-z,
+    0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
+    separator, is a name the Java client can never load)
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
 the largest entries. The budget is report-only — it never affects the exit code
@@ -49,6 +52,7 @@ checkout can't pass by checking nothing.
 import hashlib
 import json
 import os
+import re
 import struct
 import sys
 import zipfile
@@ -73,6 +77,7 @@ def _make_ogg_crc_table():
 
 _OGG_CRC_TABLE = _make_ogg_crc_table()
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
+ENTRY_NAME_RE = re.compile(r"[a-z0-9_.\-/]+")
 OVERSIZE_PX = 1024
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
 TOP_ENTRIES = 10
@@ -681,7 +686,17 @@ def check_zip(path: str):
         bad = zf.testzip()
         if bad is not None:
             errors.append(f"{path}: CRC mismatch in {bad}")
-        names = [i for i in zf.infolist() if not i.is_dir()]
+        infos = zf.infolist()
+        for info in infos:
+            # orig_filename is the name as stored in the archive; filename has OS
+            # separators folded to "/" on Windows, which would hide a backslash entry.
+            raw_name = getattr(info, "orig_filename", info.filename)
+            if ENTRY_NAME_RE.fullmatch(raw_name) is None:
+                errors.append(
+                    f"{path}: {raw_name}: invalid zip entry name "
+                    "(only a-z, 0-9, '/', '.', '_', '-' allowed)"
+                )
+        names = [i for i in infos if not i.is_dir()]
         if "pack.mcmeta" not in {i.filename for i in names}:
             errors.append(f"{path}: no pack.mcmeta at the zip root")
         entries = {}        # name -> bytes, for the pack.mcmeta/sounds checks
