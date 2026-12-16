@@ -59,6 +59,8 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - sounds.json sits at assets/<namespace>/sounds.json (not the ignored
     assets/<namespace>/sounds/sounds.json) and every file it references
     resolves to an .ogg in the same pack, per the Wiki "sounds.json" spec.
+    The client appends ".ogg" unconditionally (issue #88), so a name
+    ending in ".ogg" resolves to a ".ogg.ogg" file, not to itself.
     A sound entry's type must be "file" (the default) or "event"; an
     "event" entry's name must resolve to an event defined in the target
     namespace's sounds.json when that file is in the same pack (references
@@ -1054,8 +1056,6 @@ def check_sounds(where: str, entries: dict) -> None:
                     ns, path = ref.split(":", 1)
                 else:
                     ns, path = "minecraft", ref
-                if path.lower().endswith(".ogg"):
-                    path = path[:-4]
                 expected = f"assets/{ns}/sounds/{path}.ogg"
                 if expected not in entries:
                     errors.append(
