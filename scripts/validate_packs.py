@@ -9,7 +9,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     lengths stay within the data and whose CRCs match, an IHDR first chunk
     with non-zero width/height, at least one IDAT, and an IEND with no
     trailing data
-  - each .ogg starts with the OggS capture pattern
+  - each .ogg is structurally well-formed: a page walk (OggS capture pattern
+    per page, version byte 0, segment-table lengths within the data, per-page
+    CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -41,6 +43,22 @@ import zlib
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 OGG_SIGNATURE = b"OggS"
+OGG_PAGE_HEADER_LEN = 27  # capture(4)+version(1)+type(1)+granule(8)+serial(4)+seq(4)+crc(4)+n_segments(1)
+OGG_CRC_POLY = 0x04C11DB7
+
+
+def _make_ogg_crc_table():
+    table = []
+    for i in range(256):
+        crc = i << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ OGG_CRC_POLY) if crc & 0x80000000 else crc << 1
+            crc &= 0xFFFFFFFF
+        table.append(crc)
+    return table
+
+
+_OGG_CRC_TABLE = _make_ogg_crc_table()
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
 OVERSIZE_PX = 1024
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
@@ -132,6 +150,58 @@ def _png_structure_error(data: bytes):
     return None
 
 
+def _ogg_structure_error(data: bytes):
+    """None if data is a well-formed Ogg page stream, else a short reason.
+
+    Walks the page stream: every page needs the OggS capture pattern, version
+    byte 0, and a segment table whose declared body length fits in the data;
+    the per-page CRC-32 (Ogg polynomial 0x04c11db7, computed with the CRC
+    field zeroed) must match the stored value. Any truncation or trailing
+    bytes that do not form a complete page are an error.
+    """
+    if not data.startswith(OGG_SIGNATURE):
+        return "not an Ogg file (missing OggS header)"
+    pos = 0
+    page = 0
+    while pos < len(data):
+        if len(data) - pos < OGG_PAGE_HEADER_LEN:
+            return (f"truncated Ogg page {page} at offset {pos} "
+                    f"(incomplete page header: {len(data) - pos} of "
+                    f"{OGG_PAGE_HEADER_LEN} bytes remain)")
+        if data[pos:pos + 4] != OGG_SIGNATURE:
+            return f"missing OggS capture pattern at offset {pos} (Ogg page {page})"
+        version = data[pos + 4]
+        if version != 0:
+            return (f"unsupported Ogg version {version} at offset {pos} "
+                    f"(Ogg page {page}, expected 0)")
+        n_segments = data[pos + 26]
+        header_end = pos + OGG_PAGE_HEADER_LEN + n_segments
+        if header_end > len(data):
+            return (f"truncated Ogg page {page} at offset {pos} (segment table "
+                    f"declares {n_segments} segments but only "
+                    f"{len(data) - pos - OGG_PAGE_HEADER_LEN} bytes remain)")
+        body_len = sum(data[pos + OGG_PAGE_HEADER_LEN:header_end])
+        page_end = header_end + body_len
+        if page_end > len(data):
+            return (f"truncated Ogg page {page} at offset {pos} (segment table "
+                    f"declares {body_len} data bytes but only "
+                    f"{len(data) - header_end} bytes remain)")
+        stored_crc, = struct.unpack_from("<I", data, pos + 22)
+        page_bytes = bytearray(data[pos:page_end])
+        page_bytes[22:26] = b"\x00\x00\x00\x00"
+        crc = 0
+        for byte in page_bytes:
+            crc = ((crc << 8) & 0xFFFFFFFF) ^ _OGG_CRC_TABLE[((crc >> 24) ^ byte) & 0xFF]
+        if crc != stored_crc:
+            return (f"bad CRC in Ogg page {page} at offset {pos} "
+                    f"(stored 0x{stored_crc:08x}, computed 0x{crc:08x})")
+        pos = page_end
+        page += 1
+    if page == 0:
+        return "not an Ogg file (missing OggS header)"
+    return None
+
+
 def check_entry(where: str, name: str, data: bytes) -> None:
     lower = name.lower()
     if lower.endswith((".json", ".mcmeta")):
@@ -147,8 +217,9 @@ def check_entry(where: str, name: str, data: bytes) -> None:
         if problem is not None:
             errors.append(f"{where}: {name}: {problem}")
     elif lower.endswith(".ogg"):
-        if not data.startswith(OGG_SIGNATURE):
-            errors.append(f"{where}: {name}: not an Ogg file (missing OggS header)")
+        problem = _ogg_structure_error(data)
+        if problem is not None:
+            errors.append(f"{where}: {name}: {problem}")
 
 
 def _is_int(value) -> bool:

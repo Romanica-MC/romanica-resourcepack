@@ -24,8 +24,12 @@ Spec referenced (checked 2026-12-13):
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
   IEND terminating the file with no trailing data.
+- Ogg structure (issue #33): page walk with OggS capture pattern per page,
+  version byte 0, segment-table lengths within the data, per-page CRC-32
+  (Ogg polynomial 0x04c11db7, CRC field zeroed), no truncation/trailing data.
 """
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,7 +40,47 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
-OGG = b"OggS\x00\x02" + b"\x00" * 32
+
+def _ogg_crc_table():
+    table = []
+    for i in range(256):
+        crc = i << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) if crc & 0x80000000 else crc << 1
+            crc &= 0xFFFFFFFF
+        table.append(crc)
+    return table
+
+
+_OGG_CRC_TABLE = _ogg_crc_table()
+
+
+def ogg_crc(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ _OGG_CRC_TABLE[((crc >> 24) ^ byte) & 0xFF]
+    return crc
+
+
+def make_ogg_page(body=b"test", *, version=0, header_type=2, serial=1, seq=0,
+                  segments=None):
+    """One well-formed Ogg page: 27-byte header + segment table + body, CRC set."""
+    if segments is None:
+        segments = [len(body)] if body else []
+    header = (b"OggS" + bytes([version, header_type])
+              + struct.pack("<q", 0) + struct.pack("<I", serial)
+              + struct.pack("<I", seq) + struct.pack("<I", 0)
+              + bytes([len(segments)]) + bytes(segments))
+    page = bytearray(header + body)
+    page[22:26] = struct.pack("<I", ogg_crc(bytes(page)))
+    return bytes(page)
+
+
+def make_ogg(*pages):
+    return b"".join(pages)
+
+
+OGG = make_ogg_page(b"\x01vorbis fake header payload")
 
 
 def valid_pack(**overrides):
@@ -311,7 +355,6 @@ class SoundTests(unittest.TestCase):
 
 
 # --- Size-budget report tests (issue #7 / PR #11) ---
-import struct
 import zlib
 
 PACK_MCMETA = json.dumps(valid_pack()).encode()
@@ -488,6 +531,81 @@ class PngStructureTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("loose.png", out)
         self.assertIn("IHDR", out)
+
+
+class OggStructureTest(unittest.TestCase):
+    """Structurally broken OGGs must fail validation (issue #33)."""
+
+    def run_ogg(self, data):
+        with tempfile.TemporaryDirectory() as td:
+            write_zip(Path(td) / "pack.zip",
+                      [("pack.mcmeta", PACK_MCMETA), ("test.ogg", data)])
+            return run_validator_dir(td)
+
+    def assertOggFails(self, data, *needles):
+        result = self.run_ogg(data)
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, out)
+        self.assertIn("test.ogg", out)
+        self.assertNotIn("Traceback", out)
+        for n in needles:
+            self.assertIn(n, out)
+
+    def assertOggPasses(self, data):
+        result = self.run_ogg(data)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_valid_single_page_passes(self):
+        self.assertOggPasses(OGG)
+
+    def test_valid_multi_page_passes(self):
+        self.assertOggPasses(make_ogg(
+            make_ogg_page(b"first page"), make_ogg_page(b"second page", seq=1)))
+
+    def test_valid_empty_body_page_passes(self):
+        self.assertOggPasses(make_ogg_page(b""))
+
+    def test_signature_only_fails(self):
+        self.assertOggFails(b"OggS", "truncated")
+
+    def test_signature_plus_garbage_fails(self):
+        self.assertOggFails(b"OggS\x00\x02not-a-real-page-at-all", "truncated")
+
+    def test_truncated_header_fails(self):
+        self.assertOggFails(OGG[:10], "truncated")
+
+    def test_truncated_segment_table_fails(self):
+        # Header fixed part intact, declared segment byte missing.
+        self.assertOggFails(make_ogg_page(b"hello")[:27], "truncated")
+
+    def test_truncated_mid_body_fails(self):
+        self.assertOggFails(make_ogg_page(b"0123456789")[:-3], "truncated")
+
+    def test_bad_version_fails(self):
+        self.assertOggFails(make_ogg_page(b"test", version=9), "version")
+
+    def test_bad_stored_crc_fails(self):
+        data = bytearray(OGG)
+        data[22] ^= 0xFF  # first byte of the stored little-endian CRC
+        self.assertOggFails(bytes(data), "CRC")
+
+    def test_corrupt_body_bad_crc_fails(self):
+        data = bytearray(make_ogg_page(b"test"))
+        data[-1] ^= 0xFF  # body no longer matches the stored CRC
+        self.assertOggFails(bytes(data), "CRC")
+
+    def test_second_page_missing_capture_fails(self):
+        self.assertOggFails(OGG + b"X" * 30, "OggS")
+
+    def test_trailing_data_after_final_page_fails(self):
+        self.assertOggFails(OGG + b"junk", "truncated")
+
+    def test_loose_signature_only_ogg_fails(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/sounds/loose.ogg": b"OggS"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("loose.ogg", out)
+        self.assertIn("truncated", out)
 
 
 if __name__ == "__main__":
