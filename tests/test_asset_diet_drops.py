@@ -7,6 +7,8 @@ docs/asset-diet-audit.md verified each path as redundant against the shipped zip
   - the 13 models/armor/*_layer_* textures are byte-identical to the live
     entity/equipment/* textures (1.21.2+; the pack floor is [46,0] = 1.21.4);
   - the 3 pre-1.13 renamed item textures ship under their modern names too.
+Every dropped PNG's .png.mcmeta companion must also be absent: a companion
+without its texture ships orphaned (issue #34: quartz_ore.png.mcmeta).
 The evidence checks below keep the drop honest: they fail if a future pack
 change makes one of those assumptions false.
 
@@ -47,6 +49,10 @@ RENAMED_ITEMS = {
         "assets/minecraft/textures/block/nether_quartz_ore.png",
 }
 DROP_LIST = {PAINTING_SHEET} | ARMOR_LAYERS | set(RENAMED_ITEMS)
+# .png.mcmeta companions of the dropped PNGs (e.g. quartz_ore.png.mcmeta);
+# none may ship once its PNG is dropped.
+DROP_COMPANIONS = {p + ".mcmeta" for p in DROP_LIST}
+QUARTZ_ORE_META = "assets/minecraft/textures/block/quartz_ore.png.mcmeta"
 EQUIPMENT_PREFIX = "assets/minecraft/textures/entity/equipment/"
 
 
@@ -62,6 +68,11 @@ class DropListConstantsTest(unittest.TestCase):
             DROP_LIST, build_pack.DROP_EXACT,
             f"missing from DROP_EXACT: {sorted(DROP_LIST - build_pack.DROP_EXACT)}")
 
+    def test_drop_exact_contains_quartz_ore_companion(self):
+        # The only dropped PNG that ships a .png.mcmeta companion in the
+        # source pack; it must be dropped with its PNG (issue #34).
+        self.assertIn(QUARTZ_ORE_META, build_pack.DROP_EXACT)
+
 
 class ShippedZipTest(unittest.TestCase):
     @classmethod
@@ -71,6 +82,15 @@ class ShippedZipTest(unittest.TestCase):
     def test_shipped_zip_has_no_dropped_entries(self):
         present = DROP_LIST & set(self.entries)
         self.assertEqual(present, set(), f"verified-redundant entries still shipped: {sorted(present)}")
+
+    def test_shipped_zip_has_no_dropped_png_companions(self):
+        present = DROP_COMPANIONS & set(self.entries)
+        self.assertEqual(present, set(), f".png.mcmeta companions of dropped PNGs still shipped: {sorted(present)}")
+
+    def test_shipped_zip_has_no_orphaned_png_mcmetas(self):
+        orphans = sorted(n for n in self.entries
+                         if n.endswith(".png.mcmeta") and n[:-len(".mcmeta")] not in self.entries)
+        self.assertEqual(orphans, [], f"orphaned .png.mcmeta entries shipped: {orphans}")
 
     def test_painting_sheet_is_unreferenced_and_variants_ship(self):
         referenced = []

@@ -51,6 +51,9 @@ DROP_EXACT |= {
     "assets/minecraft/textures/item/fish_pufferfish_raw.png",
     "assets/minecraft/textures/item/fish_clownfish_raw.png",
     "assets/minecraft/textures/block/quartz_ore.png",
+    # Its .png.mcmeta companion ({"blur":false}, 14 B) attaches to the dropped
+    # PNG above; without this it ships orphaned with no texture (issue #34).
+    "assets/minecraft/textures/block/quartz_ore.png.mcmeta",
 }
 
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
