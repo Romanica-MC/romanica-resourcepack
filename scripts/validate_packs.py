@@ -81,7 +81,11 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     https://minecraft.wiki/w/Sounds.json
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
-    separator, is a name the Java client can never load)
+    separator, is a name the Java client can never load), and its segments are
+    addressable too: no leading slash, no empty segment, and no '.' or '..'
+    segment — the client looks entries up by constructed paths such as
+    assets/<namespace>/<path>, so such a name can never be matched (a single
+    trailing slash on a directory entry is fine)
   - each .png.mcmeta has its sibling .png (same path minus .mcmeta) in the
     same pack; an orphan .png.mcmeta whose sibling is absent is an error
     (issue #71)
@@ -1320,6 +1324,17 @@ def check_zip(path: str):
                 errors.append(
                     f"{path}: {raw_name}: invalid zip entry name "
                     "(only a-z, 0-9, '/', '.', '_', '-' allowed)"
+                )
+                continue
+            # Charset alone lets through names no constructed lookup can match:
+            # a leading slash, an empty (//) segment, or a '.'/'..' segment (#48).
+            segments = raw_name.split("/")
+            if info.is_dir() and segments[-1] == "":
+                segments.pop()  # the single trailing slash of a directory entry
+            if any(seg in ("", ".", "..") for seg in segments):
+                errors.append(
+                    f"{path}: {raw_name}: invalid zip entry name "
+                    "(must not be absolute or contain empty, '.' or '..' segments)"
                 )
         names = [i for i in infos if not i.is_dir()]
         if "pack.mcmeta" not in {i.filename for i in names}:

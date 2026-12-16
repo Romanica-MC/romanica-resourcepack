@@ -65,13 +65,17 @@ Spec referenced (checked 2026-12-13):
 - Vorbis header packets (issue #63, tests/test_ogg_header_packets.py):
   packet 2 is the comment header (0x03 + "vorbis") and packet 3 the setup
   header (0x05 + "vorbis"); a stream ending before packet 3 is truncated.
-- Vorbis identification header fields (issue #70,
+<- Vorbis identification header fields (issue #70,
   tests/test_ogg_id_header_fields.py): version (uint32 LE at offset 7)
   is 0, channels (offset 11) and sample rate (uint32 LE at offset 12)
   are at least 1, and the framing bit (offset 29) has its LSB set.
-- Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
-  paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
-  backslash or non-ASCII entry names are unaddressable by the Java client.
+- Entry names (issues #38/#48): per the Minecraft Wiki ResourceLocation spec,
+  asset paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase,
+  space, backslash or non-ASCII entry names are unaddressable by the Java
+  client, and no segment may be empty, '.' or '..' (nor a leading slash) —
+  the client only ever looks entries up by constructed paths such as
+  assets/<namespace>/<path>. A single trailing slash on a directory entry
+  is fine.
 - Deep JSON nesting (issue #57): Python's recursive JSON scanner raises
   RecursionError on very deep arrays/objects; every decode site
   (check_entry, _parse_json feeding pack.mcmeta/sounds.json, and
@@ -1189,6 +1193,69 @@ class EntryNameTest(unittest.TestCase):
             "assets/minecraft/textures/block/good_name-1.0.png",
             "assets/minecraft/textures/block/a0.png",
         ])
+        self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+
+class EntryNameSegmentTest(unittest.TestCase):
+    """Absolute / empty-segment / dot-segment zip entry names must fail (#48).
+
+    The charset check for #38 is necessary but not sufficient: the Java
+    client looks entries up by constructed paths such as
+    assets/<namespace>/<path>, so a stored name with a leading slash, an
+    empty segment (double slash), or a '.' / '..' segment can never be
+    matched and is a silent dead entry. All of these names satisfy the
+    [a-z0-9_.-/]+ charset fullmatch, so segment structure must be checked
+    in addition.
+    """
+
+    BAD_NAMES = [
+        "../evil.png",
+        "assets/minecraft/../../evil.png",
+        "/pack.mcmeta",
+        "assets//x.png",
+        "./assets/x.png",
+        "assets/minecraft/textures/block/./stone.png",
+        "assets/minecraft/textures/block/../stone.png",
+        "assets//block/",  # directory entry, but with an empty segment
+    ]
+
+    def run_entries(self, extra_names):
+        png = make_png(8, 8, (1, 2, 3))
+        with tempfile.TemporaryDirectory() as td:
+            with zipfile.ZipFile(Path(td) / "pack.zip", "w") as zf:
+                zf.writestr("pack.mcmeta", PACK_MCMETA)
+                for name in extra_names:
+                    if name.endswith("/"):
+                        data = b""  # directory entry
+                    elif name.endswith(".mcmeta"):
+                        data = PACK_MCMETA
+                    else:
+                        data = png
+                    # Plant the raw stored name: ZipInfo/writestr may
+                    # normalise leading "/" or "./" prefixes.
+                    info = zipfile.ZipInfo(name)
+                    info.filename = name
+                    zf.writestr(info, data)
+            result = run_validator_dir(td)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_absolute_and_dot_segment_entries_rejected(self):
+        for entry in self.BAD_NAMES:
+            with self.subTest(entry=entry):
+                rc, out = self.run_entries([entry])
+                self.assertEqual(rc, 1, f"expected exit 1 for {entry!r}:\n{out}")
+                self.assertIn(entry, out)
+                self.assertIn("invalid zip entry name", out)
+
+    def test_plain_names_accepted(self):
+        rc, out = self.run_entries([
+            "assets/minecraft/textures/block/good_name-1.0.png",
+            "assets/minecraft/textures/block/a0.png",
+        ])
+        self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+    def test_directory_entry_trailing_slash_accepted(self):
+        rc, out = self.run_entries(["assets/minecraft/textures/block/"])
         self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
 
 
