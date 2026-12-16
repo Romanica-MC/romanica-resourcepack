@@ -25,6 +25,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - sounds.json sits at assets/<namespace>/sounds.json (not the ignored
     assets/<namespace>/sounds/sounds.json) and every file it references
     resolves to an .ogg in the same pack, per the Wiki "sounds.json" spec.
+    A sound entry's type must be "file" (the default) or "event"; an
+    "event" entry's name must resolve to an event defined in the target
+    namespace's sounds.json when that file is in the same pack (references
+    into namespaces with no sounds.json here are defined elsewhere).
     https://minecraft.wiki/w/Sounds.json
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
@@ -374,6 +378,19 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
 
 def check_sounds(where: str, entries: dict) -> None:
     """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    # Events defined per namespace by the sounds.json files in this pack,
+    # for resolving type:event references. Only correctly located files
+    # count (Minecraft ignores the rest). A namespace with no parseable
+    # sounds.json here defines its events elsewhere (vanilla or another
+    # pack), so references into it cannot be checked and are not errors.
+    defined_events = {}
+    for name in entries:
+        parts = name.split("/")
+        if (len(parts) == 3 and parts[0] == "assets" and parts[1]
+                and parts[2].lower() == "sounds.json"):
+            parsed_ns = _parse_json(entries[name])
+            if isinstance(parsed_ns, dict):
+                defined_events[parts[1]] = set(parsed_ns)
     for name in sorted(entries):
         if name.rsplit("/", 1)[-1].lower() != "sounds.json":
             continue
@@ -402,13 +419,33 @@ def check_sounds(where: str, entries: dict) -> None:
                 continue
             for entry in sounds:
                 if isinstance(entry, dict):
-                    if entry.get("type") == "event":
-                        continue  # names another sound event, not a file
+                    entry_type = entry.get("type", "file")
+                    if entry_type not in ("file", "event"):
+                        errors.append(
+                            f"{where}: {name}: sounds.json sound event {event!r}: "
+                            f"sound entry {entry!r} has invalid 'type' {entry_type!r} "
+                            f"(must be 'file' or 'event')")
+                        continue
                     ref = entry.get("name")
-                    if not isinstance(ref, str):
+                    if not isinstance(ref, str) or not ref:
                         errors.append(
                             f"{where}: {name}: sounds.json sound event {event!r}: "
                             f"sound entry {entry!r} has no string 'name'")
+                        continue
+                    if entry_type == "event":
+                        # Names another sound event, not a file. Resolve it
+                        # when the target namespace's sounds.json is in this
+                        # pack (bare names default to the minecraft
+                        # namespace, as for file references below).
+                        if ":" in ref:
+                            ns, path = ref.split(":", 1)
+                        else:
+                            ns, path = "minecraft", ref
+                        if ns in defined_events and path not in defined_events[ns]:
+                            errors.append(
+                                f"{where}: {name}: sounds.json references unresolved "
+                                f"sound event {ref!r} (sound event {event!r}) — expected "
+                                f"{path!r} in assets/{ns}/sounds.json")
                         continue
                 elif isinstance(entry, str):
                     ref = entry
