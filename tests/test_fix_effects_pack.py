@@ -123,6 +123,21 @@ class FixMcmetaTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     fix_effects_pack.fix_mcmeta(raw)
 
+    def test_refuses_non_object_root(self):
+        for raw in (b'[{"pack": {"description": "x", "min_format": [88, 0]}}]',
+                    b'"not an object"', b"42", b"null", b"true"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(SystemExit) as cm:
+                    fix_effects_pack.fix_mcmeta(raw)
+                self.assertIn("pack.mcmeta", str(cm.exception))
+
+    def test_refuses_unparseable_json(self):
+        for raw in (b"{not json", b"", b"\xff\xfe{bad"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(SystemExit) as cm:
+                    fix_effects_pack.fix_mcmeta(raw)
+                self.assertIn("pack.mcmeta", str(cm.exception))
+
     def test_refuses_missing_or_non_string_description(self):
         for pack in ({"min_format": [88, 0]},
                      {"description": None, "min_format": [88, 0]},
@@ -138,6 +153,14 @@ class FixMcmetaTest(unittest.TestCase):
     def test_refuses_malformed_min_format(self):
         for value in ("88", {"major": 88}, None, [], ["88", 0],
                       88.0, True, [88.0, 0], [True, 0], [88, "0"], [88, 0.0]):
+            with self.subTest(min_format=value):
+                with self.assertRaises(SystemExit) as cm:
+                    fix_effects_pack.fix_mcmeta(
+                        mcmeta({"description": "old", "min_format": value}))
+                self.assertIn("min_format", str(cm.exception))
+
+    def test_refuses_three_element_and_negative_min_format(self):
+        for value in ([88, 0, 5], [-1, 0]):
             with self.subTest(min_format=value):
                 with self.assertRaises(SystemExit) as cm:
                     fix_effects_pack.fix_mcmeta(

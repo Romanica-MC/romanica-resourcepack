@@ -79,6 +79,22 @@ class SetDescriptionTest(unittest.TestCase):
         out = json.loads(build_pack.set_description(legacy))
         assert_pack_metadata(self, out["pack"])
 
+    def test_refuses_non_object_root(self):
+        # A list root carrying a "description" string passes the regex count
+        # and used to crash with TypeError at parsed["pack"].
+        for raw in (b'[{"description": "x"}]', b'"just a string"'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(SystemExit) as cm:
+                    build_pack.set_description(raw)
+                self.assertIn("pack.mcmeta", str(cm.exception))
+
+    def test_refuses_unparseable_json(self):
+        for raw in (b'{"pack": {"description": "x"', b"\xff\xfe{bad"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(SystemExit) as cm:
+                    build_pack.set_description(raw)
+                self.assertIn("pack.mcmeta", str(cm.exception))
+
 
 class ShippedZipTest(unittest.TestCase):
     def test_resourcepack_zip_metadata(self):

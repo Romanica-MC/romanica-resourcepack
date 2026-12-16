@@ -75,7 +75,14 @@ def _min_major(fmt) -> int:
 
 
 def fix_mcmeta(raw: bytes) -> bytes:
-    parsed = json.loads(raw.decode("utf-8-sig"))
+    try:
+        parsed = json.loads(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise SystemExit(f"pack.mcmeta: invalid UTF-8: {exc}") from None
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"pack.mcmeta: invalid JSON: {exc}") from None
+    if not isinstance(parsed, dict):
+        raise SystemExit("pack.mcmeta: root is not a JSON object; refusing to guess")
     pack = parsed.get("pack")
     if not isinstance(pack, dict):
         raise SystemExit("pack.mcmeta: no 'pack' object")

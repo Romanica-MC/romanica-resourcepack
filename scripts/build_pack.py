@@ -83,11 +83,19 @@ def dropped(name: str) -> bool:
 def set_description(raw: bytes) -> bytes:
     # Edit the fields in place rather than re-serialising, so the rest of the file keeps
     # its exact bytes.
-    text = raw.decode("utf-8-sig")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise SystemExit(f"pack.mcmeta: invalid UTF-8: {exc}") from None
     new, count = DESCRIPTION_RE.subn(lambda m: m.group(1) + json.dumps(DESCRIPTION), text)
     if count != 1:
         raise SystemExit(f"pack.mcmeta: expected one description, found {count}")
-    parsed = json.loads(new)
+    try:
+        parsed = json.loads(new)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"pack.mcmeta: invalid JSON: {exc}") from None
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("pack"), dict):
+        raise SystemExit("pack.mcmeta: no 'pack' object")
     if parsed["pack"]["description"] != DESCRIPTION:
         raise SystemExit("pack.mcmeta: description edit did not take")
     parsed["pack"]["pack_format"] = PACK_FORMAT
