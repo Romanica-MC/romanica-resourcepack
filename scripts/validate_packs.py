@@ -1168,6 +1168,17 @@ def print_size_budget(path: str, entries, pngs, animated) -> None:
 
 
 def main() -> int:
+    # Pack-controlled strings (zip entry names, sounds.json references)
+    # reach every report print raw; under a stdout encoding that cannot
+    # represent them (cp1252, or strict UTF-8 for lone surrogates) a plain
+    # print raises UnicodeEncodeError and truncates the rest of the report
+    # (issue #84). backslashreplace leaves representable text unchanged
+    # and escapes the rest (\u2588, \ud800) instead of crashing.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     zips = []
     loose = 0
