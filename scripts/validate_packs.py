@@ -15,7 +15,8 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     critical chunks, PLTE at most once before IDAT with a length that is a
     multiple of 3 (required for color type 3, forbidden for color types
     0/4), and tRNS at most once before IDAT and forbidden for the alpha
-    color types 4 and 6
+    color types 4 and 6; chunk ordering (issue #64): the IDAT chunks must
+    be consecutive, with no other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -229,11 +230,17 @@ def _png_structure_error(data: bytes):
     2 bytes for color type 0 and 6 for color type 2 (1..256 bytes, not
     exceeding the palette, for color type 3), and is forbidden for the
     alpha color types 4 and 6.
+
+    Chunk ordering (issue #64): the IDAT chunks form one contiguous
+    sequence, so no other chunk may appear between them; once a non-IDAT
+    chunk follows an IDAT, any later IDAT is an error. A chunk after the
+    final IDAT does not intervene and is unaffected by this rule.
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
     pos = len(PNG_SIGNATURE)
     seen_ihdr = seen_idat = seen_iend = seen_plte = seen_trns = False
+    idat_gap = None  # (type, offset) of first non-IDAT chunk after an IDAT
     plte_entries = 0
     ihdr_fields = None  # (width, height, bit_depth, color_type, interlace)
     idat_parts = []
@@ -252,6 +259,8 @@ def _png_structure_error(data: bytes):
         stored_crc, = struct.unpack_from(">I", data, pos + 8 + length)
         if zlib.crc32(payload, zlib.crc32(ctype)) & 0xFFFFFFFF != stored_crc:
             return f"bad CRC in {ctype.decode()} chunk at offset {pos}"
+        if seen_idat and ctype != b"IDAT" and idat_gap is None:
+            idat_gap = (ctype.decode(), pos)
         if first:
             if ctype != b"IHDR":
                 return (f"missing IHDR chunk (first chunk is {ctype.decode()}, "
@@ -329,6 +338,11 @@ def _png_structure_error(data: bytes):
                             f"number of PLTE palette entries)")
             seen_trns = True
         elif ctype == b"IDAT":
+            if idat_gap is not None:
+                return (f"non-consecutive IDAT chunk at offset {pos} "
+                        f"(IDAT chunks must be consecutive; "
+                        f"{idat_gap[0]} chunk at offset {idat_gap[1]} "
+                        f"appears between IDAT chunks)")
             seen_idat = True
             idat_parts.append(payload)
         elif ctype == b"IEND":
