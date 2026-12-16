@@ -68,6 +68,10 @@ Spec referenced (checked 2026-12-13):
   is_animated_mcmeta for .png.mcmeta) must report it as an invalid-JSON
   ERROR naming the file and continue with later entries, while moderately
   nested (~100 levels) JSON remains valid.
+- Zip entry integrity (issue #43): a corrupt DEFLATED stream, a bad stored
+  CRC-32, or an unsupported compression method (anything but STORED/DEFLATED,
+  the only methods the Java client reads) must be a named ERROR with the
+  usual summary — never a traceback that aborts the remaining entries/zips.
 """
 import json
 import struct
@@ -1209,6 +1213,135 @@ class DeepJsonTest(unittest.TestCase):
         ])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+
+CORRUPTIBLE = "assets/minecraft/data.txt"
+CORRUPTIBLE_PAYLOAD = b"hello romanica corrupt me " * 200
+
+
+def _zip_info(path, filename):
+    with zipfile.ZipFile(path) as zf:
+        return {i.filename: i for i in zf.infolist()}[filename]
+
+
+def _central_dir_offset(data, info):
+    pos = 0
+    while True:
+        idx = data.find(b"PK\x01\x02", pos)
+        if idx == -1:
+            raise AssertionError("central directory entry not found")
+        local_off, = struct.unpack_from("<I", data, idx + 42)
+        if local_off == info.header_offset:
+            return idx
+        pos = idx + 4
+
+
+def corrupt_deflated_stream(path, filename):
+    data = bytearray(Path(path).read_bytes())
+    info = _zip_info(path, filename)
+    nlen, elen = struct.unpack_from("<HH", data, info.header_offset + 26)
+    start = info.header_offset + 30 + nlen + elen
+    mid = start + info.compress_size // 2
+    for i in range(mid, min(mid + 8, start + info.compress_size)):
+        data[i] ^= 0xFF
+    Path(path).write_bytes(bytes(data))
+
+
+def rewrite_compression_method(path, filename, method):
+    data = bytearray(Path(path).read_bytes())
+    info = _zip_info(path, filename)
+    struct.pack_into("<H", data, info.header_offset + 8, method)
+    struct.pack_into("<H", data, _central_dir_offset(data, info) + 10, method)
+    Path(path).write_bytes(bytes(data))
+
+
+def corrupt_stored_crc(path, filename):
+    data = bytearray(Path(path).read_bytes())
+    idx = _central_dir_offset(data, _zip_info(path, filename))
+    crc, = struct.unpack_from("<I", data, idx + 16)
+    struct.pack_into("<I", data, idx + 16, crc ^ 0xFFFFFFFF)
+    Path(path).write_bytes(bytes(data))
+
+
+class ZipEntryIntegrityTest(unittest.TestCase):
+    """Corrupt/unsupported zip entries are named ERRORs, never a crash (#43)."""
+
+    def assertZipFails(self, result, *needles):
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, out)
+        self.assertIn("ERROR:", result.stdout)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("error(s)", result.stdout)  # summary still printed
+        for n in needles:
+            self.assertIn(n, result.stdout)
+
+    def run_mutated(self, mutate):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "pack.zip"
+            write_zip(zpath, [
+                ("pack.mcmeta", PACK_MCMETA),
+                (CORRUPTIBLE, CORRUPTIBLE_PAYLOAD),
+                ("bad.png", b"this is not a png"),
+            ])
+            mutate(zpath, CORRUPTIBLE)
+            return run_validator_dir(td)
+
+    def test_corrupt_deflated_entry_stream(self):
+        result = self.run_mutated(corrupt_deflated_stream)
+        # bad.png after the corrupt entry is still reported: the run continues.
+        self.assertZipFails(result, CORRUPTIBLE, "corrupt or unreadable", "bad.png")
+
+    def test_bad_crc32_entry(self):
+        result = self.run_mutated(corrupt_stored_crc)
+        self.assertZipFails(result, CORRUPTIBLE, "Bad CRC-32")
+
+    def test_unsupported_method_99(self):
+        result = self.run_mutated(
+            lambda p, n: rewrite_compression_method(p, n, 99))
+        self.assertZipFails(result, CORRUPTIBLE,
+                            "unsupported compression method", "99")
+
+    def test_bzip2_entry_is_unsupported(self):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "pack.zip"
+            try:
+                with zipfile.ZipFile(zpath, "w") as zf:
+                    zf.writestr("pack.mcmeta", PACK_MCMETA,
+                                compress_type=zipfile.ZIP_DEFLATED)
+                    zf.writestr(CORRUPTIBLE, CORRUPTIBLE_PAYLOAD,
+                                compress_type=zipfile.ZIP_BZIP2)
+            except (RuntimeError, OSError) as e:
+                self.skipTest(f"bzip2 unavailable in this Python build: {e}")
+            result = run_validator_dir(td)
+        self.assertZipFails(result, CORRUPTIBLE,
+                            "unsupported compression method",
+                            str(zipfile.ZIP_BZIP2))
+
+    def test_stored_entry_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "pack.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("pack.mcmeta", PACK_MCMETA,
+                            compress_type=zipfile.ZIP_STORED)
+                zf.writestr(CORRUPTIBLE, CORRUPTIBLE_PAYLOAD,
+                            compress_type=zipfile.ZIP_STORED)
+            result = run_validator_dir(td)
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, out)
+        self.assertNotIn("Traceback", out)
+
+    def test_valid_zip_after_corrupt_zip_still_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "a_bad.zip"
+            good = Path(td) / "z_good.zip"
+            entries = [("pack.mcmeta", PACK_MCMETA),
+                       (CORRUPTIBLE, CORRUPTIBLE_PAYLOAD)]
+            write_zip(bad, entries)
+            write_zip(good, entries)
+            corrupt_deflated_stream(bad, CORRUPTIBLE)
+            result = run_validator_dir(td)
+        self.assertZipFails(result, CORRUPTIBLE, "z_good.zip",
+                            "size budget for z_good.zip", "2 zip(s)")
 
 
 if __name__ == "__main__":

@@ -28,6 +28,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     sequence numbers starting at 0 and incrementing by one, a constant serial
     per stream, and the continued-packet flag agreeing with whether the
     previous page ended mid-packet (last segment 255)
+  - each zip entry uses STORED or DEFLATED compression (the only methods the
+    Java client reads) and reads back cleanly — corrupt, truncated, bad-CRC,
+    or unsupported-method entries are named ERRORs, never a crash, and the
+    remaining entries/zips are still checked
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -1079,13 +1083,10 @@ def is_animated_mcmeta(name: str, data: bytes) -> bool:
 def check_zip(path: str):
     try:
         zf = zipfile.ZipFile(path)
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, EOFError, OSError) as e:
         errors.append(f"{path}: not a zip ({e})")
         return 0, 0, 0, None
     with zf:
-        bad = zf.testzip()
-        if bad is not None:
-            errors.append(f"{path}: CRC mismatch in {bad}")
         infos = zf.infolist()
         for info in infos:
             # orig_filename is the name as stored in the archive; filename has OS
@@ -1104,10 +1105,26 @@ def check_zip(path: str):
         pngs = []            # budget entries + (sha256, dims) for .png entries
         animated = set()
         for info in names:
-            data = zf.read(info)
+            budget_entries.append((info.filename, info.compress_size, info.file_size))
+            # STORED/DEFLATED are the only methods the Java client reads; any
+            # other method is a named error, never a read attempt.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                errors.append(
+                    f"{path}: {info.filename}: unsupported compression method "
+                    f"{info.compress_type} (only STORED and DEFLATED are supported)")
+                continue
+            # zf.read verifies CRC-32 and raises on corrupt/truncated data;
+            # report the entry and move on instead of aborting the run.
+            try:
+                data = zf.read(info)
+            except (zipfile.BadZipFile, NotImplementedError, zlib.error,
+                    EOFError, OSError, RuntimeError, ValueError,
+                    struct.error) as e:
+                errors.append(
+                    f"{path}: {info.filename}: corrupt or unreadable entry ({e})")
+                continue
             entries[info.filename] = data
             check_entry(path, info.filename, data)
-            budget_entries.append((info.filename, info.compress_size, info.file_size))
             if info.filename.lower().endswith(".png.mcmeta"):
                 if is_animated_mcmeta(info.filename, data):
                     animated.add(info.filename[: -len(".mcmeta")])
