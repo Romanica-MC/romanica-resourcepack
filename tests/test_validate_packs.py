@@ -19,7 +19,11 @@ Spec referenced (checked 2026-12-13):
 - Minecraft Wiki "sounds.json": file lives at assets/<namespace>/sounds.json;
   sound names are paths under "<namespace>/sounds" without the .ogg
   extension (namespace defaults to minecraft, "ns:path" overrides);
-  {"name": ..., "type": "event"} names another sound event, not a file.
+  {"name": ..., "type": "event"} names another sound event, not a file,
+  and a sound entry's type is only "file" (the default) or "event". An
+  "event" reference resolves against the target namespace's sounds.json
+  when that file is in the pack; namespaces with no sounds.json in the
+  pack define events elsewhere (issue #41).
   https://minecraft.wiki/w/Sounds.json
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
@@ -317,11 +321,91 @@ class SoundTests(unittest.TestCase):
         }, "custom/foo")
 
     def test_event_type_entry_is_not_a_file_reference(self):
+        # The event entry names the defined entity.zombie.say event; no
+        # .ogg is needed for the reference itself.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {
+                "entity.zombie.say": {"sounds": ["entity/zombie/say"]},
+                "custom.test": {"sounds": [
+                    {"name": "minecraft:entity.zombie.say", "type": "event"}]},
+            },
+            "assets/minecraft/sounds/entity/zombie/say.ogg": OGG,
+        })
+
+    def test_ghost_event_reference_fails(self):
+        # Bare name defaults to the minecraft namespace, whose sounds.json
+        # is this very file; ghost_event is defined nowhere in it.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "ghost_event", "type": "event"}]}},
+        }, "ghost_event")
+        # Namespaced reference whose target namespace's sounds.json is in
+        # the pack but does not define the named event.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "mymod:ghost.event", "type": "event"}]}},
+            "assets/mymod/sounds.json": {"mymod.event": {"sounds": ["mymod:custom/foo"]}},
+            "assets/mymod/sounds/custom/foo.ogg": OGG,
+        }, "ghost.event", "assets/mymod/sounds.json")
+
+    def test_event_reference_into_namespace_without_sounds_json_passes(self):
+        # No minecraft sounds.json in this pack: vanilla events are
+        # defined elsewhere, so the reference cannot (and must not) fail.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/mymod/sounds.json": {"custom.test": {"sounds": [
+                {"name": "minecraft:entity.zombie.say", "type": "event"}]}},
+        })
         self.assertPasses({
             "pack.mcmeta": valid_pack(),
             "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
-                {"name": "minecraft:entity.zombie.say", "type": "event"}]}},
+                {"name": "otherns:some.event", "type": "event"}]}},
         })
+
+    def test_event_reference_resolves_across_namespaces_in_pack(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "mymod:foo.event", "type": "event"}]}},
+            "assets/mymod/sounds.json": {"foo.event": {"sounds": ["mymod:custom/foo"]}},
+            "assets/mymod/sounds/custom/foo.ogg": OGG,
+        })
+
+    def test_event_entry_without_string_name_fails(self):
+        for entry in ({"type": "event"}, {"name": 123, "type": "event"},
+                      {"name": "", "type": "event"}):
+            with self.subTest(entry=entry):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json":
+                        {"custom.test": {"sounds": [entry]}},
+                }, "'name'")
+
+    def test_bogus_entry_type_fails_even_when_ogg_present(self):
+        for bad_type in ("bogus", 7):
+            with self.subTest(bad_type=bad_type):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "stone", "type": bad_type}]}},
+                    "assets/minecraft/sounds/stone.ogg": OGG,
+                }, "type")
+
+    def test_explicit_file_type_resolves_as_file(self):
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "stone", "type": "file"}]}},
+            "assets/minecraft/sounds/stone.ogg": OGG,
+        })
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                {"name": "stone", "type": "file"}]}},
+        }, "stone")
 
     def test_trap_path_fails_even_when_oggs_exist(self):
         self.assertFailsWith({
