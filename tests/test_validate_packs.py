@@ -39,6 +39,9 @@ Spec referenced (checked 2026-12-13):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
   continued flag matching the previous page's final segment.
+- Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
+  paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
+  backslash or non-ASCII entry names are unaddressable by the Java client.
 """
 import json
 import struct
@@ -804,6 +807,58 @@ class OggStructureTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("loose.ogg", out)
         self.assertIn("truncated", out)
+
+
+class EntryNameTest(unittest.TestCase):
+    """Zip entry names the Java client can never address must fail (issue #38).
+
+    A resource location path may only contain lowercase a-z, 0-9 and / . _ -;
+    an uppercase letter, a space, a backslash separator or a non-ASCII
+    character makes the entry unloadable (silent missing texture).
+    """
+
+    def run_entries(self, extra_names):
+        png = make_png(8, 8, (1, 2, 3))
+        with tempfile.TemporaryDirectory() as td:
+            with zipfile.ZipFile(Path(td) / "pack.zip", "w") as zf:
+                zf.writestr("pack.mcmeta", PACK_MCMETA)
+                for name in extra_names:
+                    if "\\" in name:
+                        # ZipInfo/writestr and ZipFile reading fold OS separators
+                        # to "/" (on Windows), so overwrite .filename after
+                        # construction to plant raw backslash bytes in the header.
+                        info = zipfile.ZipInfo(name.replace("\\", "/"))
+                        info.filename = name
+                        zf.writestr(info, png)
+                    else:
+                        zf.writestr(name, png)
+            result = run_validator_dir(td)
+        return result.returncode, result.stdout + result.stderr
+
+    def assertRejectedNaming(self, entry):
+        rc, out = self.run_entries([entry])
+        self.assertEqual(rc, 1, f"expected exit 1 for {entry!r}:\n{out}")
+        self.assertIn(entry, out)
+        self.assertIn("invalid zip entry name", out)
+
+    def test_uppercase_entry_rejected(self):
+        self.assertRejectedNaming("assets/minecraft/textures/block/BadName.png")
+
+    def test_space_entry_rejected(self):
+        self.assertRejectedNaming("assets/minecraft/textures/block/bad name.png")
+
+    def test_backslash_entry_rejected(self):
+        self.assertRejectedNaming("assets\\minecraft\\textures\\block\\x.png")
+
+    def test_non_ascii_entry_rejected(self):
+        self.assertRejectedNaming("assets/minecraft/textures/block/café.png")
+
+    def test_lowercase_names_accepted(self):
+        rc, out = self.run_entries([
+            "assets/minecraft/textures/block/good_name-1.0.png",
+            "assets/minecraft/textures/block/a0.png",
+        ])
+        self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
 
 
 if __name__ == "__main__":
