@@ -42,6 +42,12 @@ Spec referenced (checked 2026-12-13):
 - Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
   paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
   backslash or non-ASCII entry names are unaddressable by the Java client.
+- Deep JSON nesting (issue #57): Python's recursive JSON scanner raises
+  RecursionError on very deep arrays/objects; every decode site
+  (check_entry, _parse_json feeding pack.mcmeta/sounds.json, and
+  is_animated_mcmeta for .png.mcmeta) must report it as an invalid-JSON
+  ERROR naming the file and continue with later entries, while moderately
+  nested (~100 levels) JSON remains valid.
 """
 import json
 import struct
@@ -859,6 +865,101 @@ class EntryNameTest(unittest.TestCase):
             "assets/minecraft/textures/block/a0.png",
         ])
         self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+
+class DeepJsonTest(unittest.TestCase):
+    """Deeply nested JSON must fail as an ERROR, not abort (issue #57).
+
+    Python's recursive JSON scanner raises RecursionError on very deep
+    input. check_entry reports it as invalid JSON; _parse_json (feeding
+    the pack.mcmeta and sounds.json checks) and is_animated_mcmeta must
+    swallow it too, since they re-parse entries check_entry already saw.
+    """
+
+    @staticmethod
+    def nested_array(depth=10000):
+        return ("[" * depth + "1" + "]" * depth).encode()
+
+    @staticmethod
+    def nested_object(depth=5000):
+        return ('{"a":' * depth + "1" + "}" * depth).encode()
+
+    def run_entries(self, entries):
+        with tempfile.TemporaryDirectory() as td:
+            write_zip(Path(td) / "pack.zip", entries)
+            return run_validator_dir(td)
+
+    def assert_error_naming(self, result, *names):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        error_lines = [line for line in result.stdout.splitlines()
+                       if line.startswith("ERROR:")]
+        for name in names:
+            self.assertTrue(
+                any(name in line for line in error_lines),
+                f"expected an ERROR line naming {name}:\n{result.stdout}")
+        return error_lines
+
+    def test_deep_array_in_regular_json_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/deep.json", self.nested_array()),
+        ])
+        self.assert_error_naming(result, "assets/minecraft/items/deep.json")
+
+    def test_deep_object_in_png_mcmeta_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/textures/deep.png.mcmeta", self.nested_object()),
+        ])
+        # Reported once by check_entry; is_animated_mcmeta must not
+        # re-raise (or double-report) when it re-parses the same entry.
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/textures/deep.png.mcmeta")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_pack_mcmeta_fails(self):
+        result = self.run_entries([("pack.mcmeta", self.nested_array())])
+        # Reported once by check_entry; check_pack_mcmeta's _parse_json
+        # must not re-raise when it re-parses pack.mcmeta.
+        error_lines = self.assert_error_naming(result, "pack.mcmeta")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_sounds_json_fails(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/sounds.json", self.nested_array()),
+        ])
+        # check_sounds re-parses via _parse_json after check_entry.
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/sounds.json")
+        self.assertEqual(len(error_lines), 1, result.stdout)
+
+    def test_deep_entry_does_not_mask_second_error(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/deep.json", self.nested_array()),
+            ("assets/minecraft/textures/bad.png", b"not a png"),
+        ])
+        error_lines = self.assert_error_naming(
+            result, "assets/minecraft/items/deep.json", "bad.png")
+        self.assertEqual(len(error_lines), 2, result.stdout)
+
+    def test_deep_loose_json_fails(self):
+        rc, out = run_validator_loose({
+            "assets/minecraft/items/loose_deep.json": self.nested_array()})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("loose_deep.json", out)
+        self.assertIn("ERROR:", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_moderately_nested_json_passes(self):
+        result = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/items/moderate.json", self.nested_array(100)),
+        ])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
