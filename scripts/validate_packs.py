@@ -50,9 +50,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     "event" entry's name must resolve to an event defined in the target
     namespace's sounds.json when that file is in the same pack (references
     into namespaces with no sounds.json here are defined elsewhere).
-    Entry 'volume'/'pitch' must be numbers, 'weight' an integer and
-    'stream' a boolean; event-level 'replace' must be a boolean and
-    'subtitle' a string.
+    Entry 'volume'/'pitch' must be numbers, 'weight' an integer,
+    'stream'/'preload' booleans and 'attenuation_distance' a non-zero
+    integer within the signed 32-bit range; event-level 'replace' must
+    be a boolean and 'subtitle' a string.
     https://minecraft.wiki/w/Sounds.json
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
@@ -844,6 +845,29 @@ def _check_sound_entry_scalars(where: str, name: str, event: str,
             f"{where}: {name}: sounds.json sound event {event!r}: "
             f"sound entry {entry!r}: 'stream' must be a boolean, "
             f"got {entry['stream']!r}")
+    if "attenuation_distance" in entry:
+        value = entry["attenuation_distance"]
+        if not _is_int(value):
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: 'attenuation_distance' must be "
+                f"an integer, got {value!r}")
+        elif value == 0:
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: 'attenuation_distance' cannot "
+                f"be 0, got {value!r}")
+        elif not -(2**31) <= value <= 2**31 - 1:
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: 'attenuation_distance' {value!r} "
+                f"exceeds the signed 32-bit integer limit "
+                f"(expected {-(2**31)} to {2**31 - 1})")
+    if "preload" in entry and type(entry["preload"]) is not bool:
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"sound entry {entry!r}: 'preload' must be a boolean, "
+            f"got {entry['preload']!r}")
 
 
 def check_sounds(where: str, entries: dict) -> None:

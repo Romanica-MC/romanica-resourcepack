@@ -24,8 +24,10 @@ Spec referenced (checked 2026-12-13):
   "event" reference resolves against the target namespace's sounds.json
   when that file is in the pack; namespaces with no sounds.json in the
   pack define events elsewhere (issue #41). Entry volume/pitch are
-  numbers, weight is an integer, stream and event-level replace are
-  booleans, and event-level subtitle is a string (issue #53).
+  numbers, weight and attenuation_distance are integers (the latter
+  cannot be 0 and must fit the signed 32-bit range), stream, preload
+  and event-level replace are booleans, and event-level subtitle is a
+  string (issues #53, #75).
   https://minecraft.wiki/w/Sounds.json
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
@@ -447,7 +449,11 @@ class SoundTests(unittest.TestCase):
                            ("volume", True), ("pitch", True),
                            ("weight", "heavy"), ("weight", 1.5),
                            ("weight", True), ("stream", "yes"),
-                           ("stream", 1)):
+                           ("stream", 1),
+                           ("attenuation_distance", "far"),
+                           ("attenuation_distance", 1.5),
+                           ("attenuation_distance", True),
+                           ("preload", "yes"), ("preload", 1)):
             with self.subTest(field=field, bad=bad):
                 self.assertFailsWith({
                     "pack.mcmeta": valid_pack(),
@@ -455,6 +461,23 @@ class SoundTests(unittest.TestCase):
                         {"name": "custom/present", field: bad}]}},
                     "assets/minecraft/sounds/custom/present.ogg": OGG,
                 }, "sounds.json", "custom/present", f"'{field}'")
+
+    def test_attenuation_distance_zero_and_out_of_range_fail(self):
+        # Issue #75: wiki states attenuation_distance cannot be 0 and
+        # exceeding the signed 32-bit integer limit fails the file.
+        # Negative in-range values are out of scope (matching #53).
+        for bad, needle in ((0, "cannot be 0"),
+                            (2147483648, "32-bit"),
+                            (-2147483649, "32-bit")):
+            with self.subTest(bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "custom/present",
+                         "attenuation_distance": bad}]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", "custom/present",
+                    "'attenuation_distance'", needle)
 
     def test_wrong_typed_event_scalars_fail(self):
         for field, bad in (("replace", "yes"), ("replace", 1),
@@ -476,9 +499,11 @@ class SoundTests(unittest.TestCase):
                 "subtitle": "subtitles.custom.test",
                 "sounds": [
                     {"name": "custom/present", "volume": 1, "pitch": 0.5,
-                     "weight": 2, "stream": True},
+                     "weight": 2, "stream": True,
+                     "attenuation_distance": 16, "preload": True},
                     {"name": "custom/present2", "volume": 1.5, "pitch": 2,
-                     "weight": 1, "stream": False},
+                     "weight": 1, "stream": False,
+                     "attenuation_distance": 2147483647, "preload": False},
                 ]}},
             "assets/minecraft/sounds/custom/present.ogg": OGG,
             "assets/minecraft/sounds/custom/present2.ogg": OGG,
