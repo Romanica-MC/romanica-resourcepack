@@ -24,7 +24,8 @@ Specs referenced (Minecraft Wiki):
   (directory/single/filter/unstitch/paletted_permutations, minecraft:
   prefix optional); per-type required fields (directory: string
   source+prefix; single: string resource; paletted_permutations: string
-  palette_key, object permutations, list textures).
+  palette_key, object permutations of strings, list textures of strings
+  (issue #123)).
   https://minecraft.wiki/w/Atlas
 """
 import json
@@ -344,6 +345,36 @@ class AtlasesDefinitionTest(DefinitionTestCase):
                         {"type": "minecraft:paletted_permutations",
                          **source}]}},
                     ATLASES, "paletted_permutations")
+
+    def test_paletted_permutations_non_string_texture_elements_fail(self):
+        # Issue #123: textures elements are texture resource locations
+        # (strings); numeric/null elements must fail, not pass silently.
+        good = {"palette_key": "minecraft:trims/color_palettes/trim_palette",
+                "permutations": {"amethyst": "minecraft:trims/color_palettes/amethyst"},
+                "textures": ["minecraft:trims/items/helmet_trim"]}
+        for bad_textures in ([123], [None], [True],
+                             ["minecraft:trims/items/helmet_trim", 123]):
+            with self.subTest(textures=bad_textures):
+                self.assertFailsWith(
+                    {ATLASES: {"sources": [
+                        {"type": "minecraft:paletted_permutations",
+                         **good, "textures": bad_textures}]}},
+                    ATLASES, "paletted_permutations", "textures")
+
+    def test_paletted_permutations_non_string_permutation_values_fail(self):
+        # Issue #123: permutations values are texture resource locations
+        # (strings); numeric/null values must fail, not pass silently.
+        good = {"palette_key": "minecraft:trims/color_palettes/trim_palette",
+                "permutations": {"amethyst": "minecraft:trims/color_palettes/amethyst"},
+                "textures": ["minecraft:trims/items/helmet_trim"]}
+        for bad_permutations in ({"a": 123}, {"a": None},
+                                 {"a": 123, "b": None}):
+            with self.subTest(permutations=bad_permutations):
+                self.assertFailsWith(
+                    {ATLASES: {"sources": [
+                        {"type": "paletted_permutations",
+                         **good, "permutations": bad_permutations}]}},
+                    ATLASES, "paletted_permutations", "permutations")
 
     def test_shipped_shapes_pass(self):
         self.assertPasses({ATLASES: {"sources": [
