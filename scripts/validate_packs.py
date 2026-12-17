@@ -101,6 +101,16 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     and a missing time to frametime), and every frame index is in range with
     frame times positive ints, per the Wiki "Texture animation" spec.
     https://minecraft.wiki/w/Resource_pack#Texture_animation
+  - each blockstates definition at assets/<namespace>/blockstates/<name>.json
+    is semantically valid (issue #105): the root is an object with exactly
+    one of "variants"/"multipart"; "variants" is an object whose values are
+    variant objects or non-empty arrays of them, each requiring a string
+    "model" with numeric "x"/"y" and a boolean "uvlock" when present;
+    "multipart" is an array of objects each requiring "apply" in that same
+    variant shape, with "when" required only to be an object when present
+    (condition semantics and model-reference resolution are out of scope),
+    per the Wiki "Blockstates definition" spec.
+    https://minecraft.wiki/w/Blockstates_definition
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
 the largest entries. The budget is report-only — it never affects the exit code
@@ -1328,6 +1338,125 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                     f"integer or an object with index/time, got {entry!r}")
 
 
+def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
+    if not isinstance(value, dict):
+        errors.append(
+            f"{where}: {name}: blockstate {label} must be an object, "
+            f"got {value!r}")
+        return
+    if "model" not in value:
+        errors.append(
+            f"{where}: {name}: blockstate {label}: 'model' is required "
+            f"and must be a string")
+    elif not isinstance(value["model"], str) or not value["model"]:
+        errors.append(
+            f"{where}: {name}: blockstate {label}: 'model' must be a "
+            f"string, got {value['model']!r}")
+    for field in ("x", "y"):
+        if field in value and not _is_number(value[field]):
+            errors.append(
+                f"{where}: {name}: blockstate {label}: '{field}' must be "
+                f"a number, got {value[field]!r}")
+    if "uvlock" in value and type(value["uvlock"]) is not bool:
+        errors.append(
+            f"{where}: {name}: blockstate {label}: 'uvlock' must be a "
+            f"boolean, got {value['uvlock']!r}")
+
+
+def _check_blockstate_variant_value(where: str, name: str, label: str,
+                                    value) -> None:
+    """One variant: a variant object, or a non-empty array of them."""
+    if isinstance(value, dict):
+        _check_blockstate_variant(where, name, label, value)
+    elif isinstance(value, list):
+        if not value:
+            errors.append(
+                f"{where}: {name}: blockstate {label} must be a non-empty "
+                f"array of variant objects, got {value!r}")
+            return
+        for index, entry in enumerate(value):
+            _check_blockstate_variant(
+                where, name, f"{label}[{index}]", entry)
+    else:
+        errors.append(
+            f"{where}: {name}: blockstate {label} must be an object or a "
+            f"non-empty array of variant objects, got {value!r}")
+
+
+def check_blockstates(where: str, entries: dict) -> None:
+    """Blockstates definitions (issue #105): exactly one of variants/multipart.
+
+    entries: name -> bytes for one pack (zip contents or loose tree).
+    Per the Wiki "Blockstates definition" spec
+    (https://minecraft.wiki/w/Blockstates_definition): the root is an
+    object with exactly one of "variants"/"multipart"; "variants" is an
+    object whose values are variant objects or non-empty arrays of them,
+    each requiring a string "model" with numeric "x"/"y" and a boolean
+    "uvlock" when present; "multipart" is an array of objects each
+    requiring "apply" in that same variant shape (the wiki allows "apply"
+    to be one model object or an array of them), with "when" required
+    only to be an object when present. Condition semantics inside "when"
+    and model-reference resolution (models/ files) are out of scope.
+    """
+    for name in sorted(entries):
+        parts = name.split("/")
+        if not (len(parts) == 4 and parts[0] == "assets" and parts[1]
+                and parts[2] == "blockstates"
+                and parts[3].lower().endswith(".json") and parts[3][:-5]):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: blockstate root must be an object, "
+                f"got {parsed!r}")
+            continue
+        has_variants = "variants" in parsed
+        has_multipart = "multipart" in parsed
+        if has_variants == has_multipart:
+            errors.append(
+                f"{where}: {name}: blockstate root must contain exactly "
+                f"one of 'variants' or 'multipart', got keys "
+                f"{sorted(parsed)!r}")
+            continue
+        if has_variants:
+            variants = parsed["variants"]
+            if not isinstance(variants, dict):
+                errors.append(
+                    f"{where}: {name}: blockstate 'variants' must be an "
+                    f"object, got {variants!r}")
+                continue
+            for variant, value in variants.items():
+                _check_blockstate_variant_value(
+                    where, name, f"variant {variant!r}", value)
+        else:
+            multipart = parsed["multipart"]
+            if not isinstance(multipart, list):
+                errors.append(
+                    f"{where}: {name}: blockstate 'multipart' must be an "
+                    f"array, got {multipart!r}")
+                continue
+            for index, case in enumerate(multipart):
+                label = f"multipart[{index}]"
+                if not isinstance(case, dict):
+                    errors.append(
+                        f"{where}: {name}: blockstate {label} must be an "
+                        f"object, got {case!r}")
+                    continue
+                if "when" in case and not isinstance(case["when"], dict):
+                    errors.append(
+                        f"{where}: {name}: blockstate {label}: 'when' "
+                        f"must be an object, got {case['when']!r}")
+                if "apply" not in case:
+                    errors.append(
+                        f"{where}: {name}: blockstate {label}: 'apply' "
+                        f"is required")
+                else:
+                    _check_blockstate_variant_value(
+                        where, name, f"{label}.apply", case["apply"])
+
+
 def is_animated_mcmeta(name: str, data: bytes) -> bool:
     if not name.lower().endswith(".png.mcmeta"):
         return False
@@ -1404,6 +1533,7 @@ def check_zip(path: str):
             check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
         check_sounds(path, entries)
         check_png_mcmeta(path, entries)
+        check_blockstates(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
@@ -1487,6 +1617,7 @@ def main() -> int:
         check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
     check_sounds("tree", loose_entries)
     check_png_mcmeta("tree", loose_entries)
+    check_blockstates("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")
