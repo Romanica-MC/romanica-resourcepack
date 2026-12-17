@@ -113,6 +113,21 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     and a missing time to frametime), and every frame index is in range with
     frame times positive ints, per the Wiki "Texture animation" spec.
     https://minecraft.wiki/w/Resource_pack#Texture_animation
+  - each items/, equipment/ and atlases/ JSON definition under
+    assets/<namespace>/ is semantically valid (issue #86), per the Wiki
+    "Items model definition", "Equipment" and "Atlas" specs: items roots
+    carry a "model" object whose string "type" is a known minecraft:*
+    item model type (with per-type required fields for minecraft:model,
+    minecraft:special and minecraft:select); equipment roots carry an
+    optional "layers" object of layer lists whose entries have a string
+    "texture" (with optional "dyeable"/"use_player_texture" scalars);
+    atlas roots carry a "sources" list of typed source objects
+    (minecraft: prefix optional) with per-type required fields for
+    directory/single/paletted_permutations. Unknown extra fields and
+    unknown equipment layer keys are client-ignored and accepted.
+    https://minecraft.wiki/w/Items_model_definition
+    https://minecraft.wiki/w/Equipment
+    https://minecraft.wiki/w/Atlas
   - each blockstates definition at assets/<namespace>/blockstates/<name>.json
     is semantically valid (issue #105): the root is an object with exactly
     one of "variants"/"multipart"; "variants" is an object whose values are
@@ -1598,6 +1613,231 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                     f"integer or an object with index/time, got {entry!r}")
 
 
+# Known minecraft:* item model types (wiki "Items model definition").
+ITEM_MODEL_TYPES = frozenset({
+    "minecraft:model", "minecraft:composite", "minecraft:condition",
+    "minecraft:select", "minecraft:range_dispatch", "minecraft:empty",
+    "minecraft:bundle/selected_item", "minecraft:special",
+})
+# Known atlas source types, bare (after stripping an optional
+# "minecraft:" prefix) (wiki "Atlas").
+ATLAS_SOURCE_TYPES = frozenset({
+    "directory", "single", "filter", "unstitch", "paletted_permutations",
+})
+
+
+def _is_definition_path(name: str, category: str) -> bool:
+    """assets/<namespace>/<category>/.../*.json (any namespace, any depth)."""
+    parts = name.split("/")
+    return (len(parts) >= 4 and parts[0] == "assets" and bool(parts[1])
+            and parts[2] == category and parts[-1].lower().endswith(".json"))
+
+
+def check_items(where: str, entries: dict) -> None:
+    """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    for name in sorted(entries):
+        if not _is_definition_path(name, "items"):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: items definition root must be an object, "
+                f"got {parsed!r}")
+            continue
+        model = parsed.get("model")
+        if not isinstance(model, dict):
+            errors.append(
+                f"{where}: {name}: items definition 'model' must be an "
+                f"object, got {model!r}")
+            continue
+        mtype = model.get("type")
+        if not isinstance(mtype, str):
+            errors.append(
+                f"{where}: {name}: items definition model.type must be a "
+                f"string, got {mtype!r}")
+            continue
+        if mtype not in ITEM_MODEL_TYPES:
+            errors.append(
+                f"{where}: {name}: items definition model.type {mtype!r} "
+                f"is not a known minecraft:* item model type "
+                f"({', '.join(sorted(ITEM_MODEL_TYPES))})")
+            continue
+        if mtype == "minecraft:model":
+            inner = model.get("model")
+            if not isinstance(inner, str):
+                errors.append(
+                    f"{where}: {name}: items definition minecraft:model "
+                    f"'model' field must be a string, got {inner!r}")
+        elif mtype == "minecraft:special":
+            base = model.get("base")
+            if not isinstance(base, str):
+                errors.append(
+                    f"{where}: {name}: items definition minecraft:special "
+                    f"'base' must be a string, got {base!r}")
+            nested = model.get("model")
+            if not isinstance(nested, dict):
+                errors.append(
+                    f"{where}: {name}: items definition minecraft:special "
+                    f"'model' must be an object with a string 'type', "
+                    f"got {nested!r}")
+            elif not isinstance(nested.get("type"), str):
+                errors.append(
+                    f"{where}: {name}: items definition minecraft:special "
+                    f"nested model.type must be a string, "
+                    f"got {nested.get('type')!r}")
+        elif mtype == "minecraft:select":
+            prop = model.get("property")
+            if not isinstance(prop, str):
+                errors.append(
+                    f"{where}: {name}: items definition minecraft:select "
+                    f"'property' must be a string, got {prop!r}")
+            cases = model.get("cases")
+            if not isinstance(cases, list):
+                errors.append(
+                    f"{where}: {name}: items definition minecraft:select "
+                    f"'cases' must be a list, got {cases!r}")
+            else:
+                for pos, case in enumerate(cases):
+                    if not isinstance(case, dict):
+                        errors.append(
+                            f"{where}: {name}: items definition "
+                            f"minecraft:select cases[{pos}] must be an "
+                            f"object, got {case!r}")
+
+
+def check_equipment(where: str, entries: dict) -> None:
+    """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    for name in sorted(entries):
+        if not _is_definition_path(name, "equipment"):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: equipment definition root must be an "
+                f"object, got {parsed!r}")
+            continue
+        if "layers" not in parsed:
+            continue
+        layers = parsed["layers"]
+        if not isinstance(layers, dict):
+            errors.append(
+                f"{where}: {name}: equipment definition 'layers' must be "
+                f"an object, got {layers!r}")
+            continue
+        for layer_key, layer_value in layers.items():
+            if not isinstance(layer_value, list):
+                errors.append(
+                    f"{where}: {name}: equipment definition "
+                    f"layers[{layer_key!r}] must be a list, "
+                    f"got {layer_value!r}")
+                continue
+            for pos, layer in enumerate(layer_value):
+                at = f"layers[{layer_key!r}][{pos}]"
+                if not isinstance(layer, dict):
+                    errors.append(
+                        f"{where}: {name}: equipment definition {at} "
+                        f"must be an object, got {layer!r}")
+                    continue
+                if not isinstance(layer.get("texture"), str):
+                    errors.append(
+                        f"{where}: {name}: equipment definition {at}: "
+                        f"'texture' must be a string, "
+                        f"got {layer.get('texture')!r}")
+                if "dyeable" in layer:
+                    dyeable = layer["dyeable"]
+                    if not isinstance(dyeable, dict):
+                        errors.append(
+                            f"{where}: {name}: equipment definition {at}: "
+                            f"'dyeable' must be an object, got {dyeable!r}")
+                    elif ("color_when_undyed" in dyeable
+                          and not _is_int(dyeable["color_when_undyed"])):
+                        errors.append(
+                            f"{where}: {name}: equipment definition {at}: "
+                            f"'color_when_undyed' must be an integer, "
+                            f"got {dyeable['color_when_undyed']!r}")
+                if ("use_player_texture" in layer
+                        and type(layer["use_player_texture"]) is not bool):
+                    errors.append(
+                        f"{where}: {name}: equipment definition {at}: "
+                        f"'use_player_texture' must be a boolean, "
+                        f"got {layer['use_player_texture']!r}")
+
+
+def check_atlases(where: str, entries: dict) -> None:
+    """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    for name in sorted(entries):
+        if not _is_definition_path(name, "atlases"):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: atlas definition root must be an "
+                f"object, got {parsed!r}")
+            continue
+        sources = parsed.get("sources")
+        if not isinstance(sources, list):
+            errors.append(
+                f"{where}: {name}: atlas definition 'sources' must be a "
+                f"list, got {sources!r}")
+            continue
+        for pos, source in enumerate(sources):
+            at = f"sources[{pos}]"
+            if not isinstance(source, dict):
+                errors.append(
+                    f"{where}: {name}: atlas definition {at} must be an "
+                    f"object, got {source!r}")
+                continue
+            stype = source.get("type")
+            if not isinstance(stype, str):
+                errors.append(
+                    f"{where}: {name}: atlas definition {at}: 'type' "
+                    f"must be a string, got {stype!r}")
+                continue
+            bare = (stype[len("minecraft:"):]
+                    if stype.startswith("minecraft:") else stype)
+            if bare not in ATLAS_SOURCE_TYPES:
+                errors.append(
+                    f"{where}: {name}: atlas definition {at}: 'type' "
+                    f"{stype!r} is not a known atlas source type "
+                    f"({', '.join(sorted(ATLAS_SOURCE_TYPES))})")
+                continue
+            if bare == "directory":
+                for field in ("source", "prefix"):
+                    if not isinstance(source.get(field), str):
+                        errors.append(
+                            f"{where}: {name}: atlas definition {at} "
+                            f"directory: '{field}' must be a string, "
+                            f"got {source.get(field)!r}")
+            elif bare == "single":
+                if not isinstance(source.get("resource"), str):
+                    errors.append(
+                        f"{where}: {name}: atlas definition {at} single: "
+                        f"'resource' must be a string, "
+                        f"got {source.get('resource')!r}")
+            elif bare == "paletted_permutations":
+                if not isinstance(source.get("palette_key"), str):
+                    errors.append(
+                        f"{where}: {name}: atlas definition {at} "
+                        f"paletted_permutations: 'palette_key' must be a "
+                        f"string, got {source.get('palette_key')!r}")
+                if not isinstance(source.get("permutations"), dict):
+                    errors.append(
+                        f"{where}: {name}: atlas definition {at} "
+                        f"paletted_permutations: 'permutations' must be an "
+                        f"object, got {source.get('permutations')!r}")
+                if not isinstance(source.get("textures"), list):
+                    errors.append(
+                        f"{where}: {name}: atlas definition {at} "
+                        f"paletted_permutations: 'textures' must be a "
+                        f"list, got {source.get('textures')!r}")
+
+
 def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
     if not isinstance(value, dict):
         errors.append(
@@ -1888,6 +2128,9 @@ def check_zip(path: str):
             check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
         check_sounds(path, entries)
         check_png_mcmeta(path, entries)
+        check_items(path, entries)
+        check_equipment(path, entries)
+        check_atlases(path, entries)
         check_models(path, entries)
         check_blockstates(path, entries)
         budget = (budget_entries, pngs, animated)
@@ -1973,6 +2216,9 @@ def main() -> int:
         check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
     check_sounds("tree", loose_entries)
     check_png_mcmeta("tree", loose_entries)
+    check_items("tree", loose_entries)
+    check_equipment("tree", loose_entries)
+    check_atlases("tree", loose_entries)
     check_models("tree", loose_entries)
     check_blockstates("tree", loose_entries)
 

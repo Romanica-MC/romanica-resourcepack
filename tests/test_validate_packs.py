@@ -81,6 +81,10 @@ Spec referenced (checked 2026-12-13):
   the client only ever looks entries up by constructed paths such as
   assets/<namespace>/<path>. A single trailing slash on a directory entry
   is fine.
+- items/, equipment/ and atlases/ JSON definitions (issue #86,
+  tests/test_items_equipment_atlases.py): root/model/layers/sources
+  shapes and per-type required fields are semantically checked, not
+  just JSON well-formedness.
 - Deep JSON nesting (issue #57): Python's recursive JSON scanner raises
   RecursionError on very deep arrays/objects; every decode site
   (check_entry, _parse_json feeding pack.mcmeta/sounds.json, and
@@ -335,7 +339,9 @@ class PackMcmetaTests(unittest.TestCase):
         rc, out = run_validator({
             "pack.mcmeta": valid_pack(
                 min_format=[22, 0], supported_formats=[22, 97], pack_format=46),
-            "assets/minecraft/items/foo.json": {"model": {}},
+            "assets/minecraft/items/foo.json": {
+                "model": {"type": "minecraft:model",
+                          "model": "minecraft:item/foo"}},
         })
         self.assertEqual(rc, 0, out)
         self.assertIn("feature floor", out)
@@ -343,7 +349,9 @@ class PackMcmetaTests(unittest.TestCase):
     def test_min_format_at_feature_floor_does_not_warn(self):
         rc, out = run_validator({
             "pack.mcmeta": valid_pack(),
-            "assets/minecraft/items/foo.json": {"model": {}},
+            "assets/minecraft/items/foo.json": {
+                "model": {"type": "minecraft:model",
+                          "model": "minecraft:item/foo"}},
         })
         self.assertEqual(rc, 0, out)
         self.assertNotIn("feature floor", out)
@@ -1484,9 +1492,12 @@ class DeepJsonTest(unittest.TestCase):
         self.assertNotIn("Traceback", out)
 
     def test_moderately_nested_json_passes(self):
+        # Outside items/ (issue #86): a nested-array JSON document is
+        # legitimately parseable JSON there; under items/ it would now
+        # also fail the root-object definition check.
         result = self.run_entries([
             ("pack.mcmeta", PACK_MCMETA),
-            ("assets/minecraft/items/moderate.json", self.nested_array(100)),
+            ("assets/minecraft/moderate.json", self.nested_array(100)),
         ])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
