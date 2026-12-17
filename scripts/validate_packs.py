@@ -24,8 +24,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     1 byte with intent 0-3, cHRM 32 bytes, pHYs 9 bytes with unit 0/1,
     tIME 7 bytes, bKGD length by color type, sBIT length by channel
     count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated name plus a
-    zero compression byte); chunk ordering (issue #64): the IDAT chunks
-    must be consecutive, with no other chunk between them
+    zero compression byte and a profile that inflates as zlib); chunk
+    ordering (issue #64): the IDAT chunks must be consecutive, with no
+    other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -369,7 +370,8 @@ def _png_structure_error(data: bytes):
     2, 4 and 6, sBIT is one byte per channel of the color type, hIST
     is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
     non-empty profile name followed by a compression-method byte
-    that must be 0 (the profile data itself is not inflated).
+    that must be 0 and profile data that inflates as a zlib stream
+    (issue #114; deeper ICC semantics are out of scope).
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
@@ -553,6 +555,15 @@ def _png_structure_error(data: bytes):
                 if payload[nul + 1] != 0:
                     return (f"invalid iCCP compression method "
                             f"{payload[nul + 1]} (expected 0)")
+                inflater = zlib.decompressobj()
+                try:
+                    inflater.decompress(payload[nul + 2:])
+                except zlib.error as e:
+                    return (f"invalid iCCP profile data is not a valid "
+                            f"zlib stream ({e})")
+                if not inflater.eof or inflater.unused_data:
+                    return ("invalid iCCP profile data is not a valid "
+                            "zlib stream")
             seen_singletons.add(ctype)
         elif ctype == b"IDAT":
             if idat_gap is not None:
