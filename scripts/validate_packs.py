@@ -1317,6 +1317,23 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
             errors.append(
                 f"{where}: {name}: orphan .png.mcmeta — sibling PNG "
                 f"{sibling} is missing from the pack")
+        # Texture section (issue #109): blur/clamp are booleans in the
+        # client; wrong-typed values fail deserialization and the texture
+        # silently loses the behaviour. Checked independently of the
+        # animation branch below, which a texture-only file would skip.
+        # Unknown keys inside texture are out of scope (as for animation).
+        if "texture" in parsed:
+            texture = parsed["texture"]
+            if not isinstance(texture, dict):
+                errors.append(
+                    f"{where}: {name}: texture must be an object, "
+                    f"got {texture!r}")
+            else:
+                for field in ("blur", "clamp"):
+                    if field in texture and type(texture[field]) is not bool:
+                        errors.append(
+                            f"{where}: {name}: texture.{field} must be a "
+                            f"boolean, got {texture[field]!r}")
         if "animation" not in parsed:
             continue
         anim = parsed["animation"]
