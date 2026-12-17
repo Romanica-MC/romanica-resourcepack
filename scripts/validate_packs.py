@@ -20,7 +20,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     after PLTE when PLTE is present and before IDAT, hIST after PLTE and
     before IDAT), with spec payload shapes (issue #74: gAMA 4 bytes, sRGB
     1 byte with intent 0-3, cHRM 32 bytes, pHYs 9 bytes with unit 0/1,
-    tIME 7 bytes, bKGD length by color type, sBIT length by channel
+    tIME 7 bytes with month 1-12, day 1-31, hour 0-23, minute 0-59 and
+    second 0-60 (issue #111; year and calendar validity out of scope),
+    bKGD length by color type, sBIT length by channel
     count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated name plus a
     zero compression byte); chunk ordering (issue #64): the IDAT chunks
     must be consecutive, with no other chunk between them
@@ -288,7 +290,9 @@ def _png_structure_error(data: bytes):
 
     Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
     1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
-    9 bytes with unit specifier 0 or 1, tIME is 7 bytes, bKGD is
+    9 bytes with unit specifier 0 or 1, tIME is 7 bytes with month
+    1-12, day 1-31, hour 0-23, minute 0-59 and second 0-60 (issue
+    #111; year and calendar validity out of scope), bKGD is
     2 bytes for color type 0 / 1 for color type 3 / 6 for color types
     2, 4 and 6, sBIT is one byte per channel of the color type, hIST
     is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
@@ -457,6 +461,26 @@ def _png_structure_error(data: bytes):
                 if length != 7:
                     return (f"invalid tIME chunk length {length} "
                             f"(expected 7)")
+                # Year is not range-checked, and calendar validity
+                # (e.g. Feb 30) is out of scope; the PNG spec ranges
+                # for the other fields (issue #111) are not.
+                _year, month, day, hour, minute, second = (
+                    struct.unpack(">HBBBBB", payload))
+                if not 1 <= month <= 12:
+                    return (f"invalid tIME month {month} "
+                            f"(expected 1 to 12)")
+                if not 1 <= day <= 31:
+                    return (f"invalid tIME day {day} "
+                            f"(expected 1 to 31)")
+                if hour > 23:
+                    return (f"invalid tIME hour {hour} "
+                            f"(expected 0 to 23)")
+                if minute > 59:
+                    return (f"invalid tIME minute {minute} "
+                            f"(expected 0 to 59)")
+                if second > 60:
+                    return (f"invalid tIME second {second} "
+                            f"(expected 0 to 60)")
             elif ctype == b"sBIT":
                 expected = PNG_CHANNELS[ihdr_fields[3]]
                 if length != expected:
