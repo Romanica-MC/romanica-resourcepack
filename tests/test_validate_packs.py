@@ -18,14 +18,18 @@ Spec referenced (checked 2026-12-13):
   https://piston-meta.mojang.com/mc/game/version_manifest_v2.json
 - Minecraft Wiki "sounds.json": file lives at assets/<namespace>/sounds.json;
   sound names are paths under "<namespace>/sounds" without the .ogg
-  extension (namespace defaults to minecraft, "ns:path" overrides);
+  extension (namespace defaults to minecraft, "ns:path" overrides) and
+  the client appends ".ogg" unconditionally, so a name that itself ends
+  in ".ogg" (any case) resolves to a ".ogg.ogg" file (issue #88);
   {"name": ..., "type": "event"} names another sound event, not a file,
   and a sound entry's type is only "file" (the default) or "event". An
   "event" reference resolves against the target namespace's sounds.json
   when that file is in the pack; namespaces with no sounds.json in the
   pack define events elsewhere (issue #41). Entry volume/pitch are
-  numbers, weight is an integer, stream and event-level replace are
-  booleans, and event-level subtitle is a string (issue #53).
+  numbers, weight and attenuation_distance are integers (the latter
+  cannot be 0 and must fit the signed 32-bit range), stream, preload
+  and event-level replace are booleans, and event-level subtitle is a
+  string (issues #53, #75).
   https://minecraft.wiki/w/Sounds.json
 - PNG structure (issue #31): signature, chunk lengths within the data,
   per-chunk CRCs, IHDR first with non-zero width/height, IDAT present,
@@ -51,7 +55,14 @@ Spec referenced (checked 2026-12-13):
   width is defined, or the smaller dimension) divides the image, frames are
   ints or {index, time} objects (missing index defaults to the entry's
   position, missing time to frametime) with indices in range and times
-  positive ints. https://minecraft.wiki/w/Resource_pack#Texture_animation
+  positive ints; an orphan .png.mcmeta (no sibling .png in the same pack)
+  fails (issue #71, tests/test_orphan_png_mcmeta.py).
+  https://minecraft.wiki/w/Resource_pack#Texture_animation
+- PNG texture section (issue #109): a .png.mcmeta "texture" object, when
+  present, must be an object whose blur/clamp (the only fields in the
+  format) are booleans when present; checked independently of the
+  animation section, so a texture-only file is validated too. Unknown
+  keys inside texture are out of scope (consistent with animation).
 - Ogg stream semantics (issue #51, tests/test_ogg_stream_semantics.py):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
@@ -59,9 +70,17 @@ Spec referenced (checked 2026-12-13):
 - Vorbis header packets (issue #63, tests/test_ogg_header_packets.py):
   packet 2 is the comment header (0x03 + "vorbis") and packet 3 the setup
   header (0x05 + "vorbis"); a stream ending before packet 3 is truncated.
-- Entry names (issue #38): per the Minecraft Wiki ResourceLocation spec, asset
-  paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase, space,
-  backslash or non-ASCII entry names are unaddressable by the Java client.
+<- Vorbis identification header fields (issue #70,
+  tests/test_ogg_id_header_fields.py): version (uint32 LE at offset 7)
+  is 0, channels (offset 11) and sample rate (uint32 LE at offset 12)
+  are at least 1, and the framing bit (offset 29) has its LSB set.
+- Entry names (issues #38/#48): per the Minecraft Wiki ResourceLocation spec,
+  asset paths may only contain lowercase a-z, 0-9 and / . _ - ; uppercase,
+  space, backslash or non-ASCII entry names are unaddressable by the Java
+  client, and no segment may be empty, '.' or '..' (nor a leading slash) —
+  the client only ever looks entries up by constructed paths such as
+  assets/<namespace>/<path>. A single trailing slash on a directory entry
+  is fine.
 - items/, equipment/ and atlases/ JSON definitions (issue #86,
   tests/test_items_equipment_atlases.py): root/model/layers/sources
   shapes and per-type required fields are semantically checked, not
@@ -72,6 +91,10 @@ Spec referenced (checked 2026-12-13):
   is_animated_mcmeta for .png.mcmeta) must report it as an invalid-JSON
   ERROR naming the file and continue with later entries, while moderately
   nested (~100 levels) JSON remains valid.
+- Zip entry integrity (issue #43): a corrupt DEFLATED stream, a bad stored
+  CRC-32, or an unsupported compression method (anything but STORED/DEFLATED,
+  the only methods the Java client reads) must be a named ERROR with the
+  usual summary — never a traceback that aborts the remaining entries/zips.
 """
 import json
 import struct
@@ -125,9 +148,24 @@ def make_ogg(*pages):
     return b"".join(pages)
 
 
+# 30-byte id header with field-valid values (issue #70: version 0 at
+# offset 7, 2 channels at 11, 44100 Hz sample rate at 12, framing bit
+# set at 29; blocksize byte 0xb8 at 28).
+VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
+             + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
+
 # Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
+# Final page carries EOS (0x04, issue #104).
 OGG = make_ogg(
-    make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+    make_ogg_page(VORBIS_ID),
+    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=2))
+
+# Same stream without EOS on the final page: the structural tests that
+# append garbage after the final page use this so the structural error,
+# not the issue #104 EOS error, is the first failure.
+OGG_NO_EOS = make_ogg(
+    make_ogg_page(VORBIS_ID),
     make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
     make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
 
@@ -348,6 +386,38 @@ class SoundTests(unittest.TestCase):
             "assets/minecraft/sounds/custom/present2.ogg": OGG,
         })
 
+    def test_name_with_ogg_suffix_needs_double_ogg_file(self):
+        # Issue #88: the client appends ".ogg" unconditionally, so a
+        # reference named "custom/play.ogg" resolves to
+        # assets/minecraft/sounds/custom/play.ogg.ogg — never to play.ogg.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["custom/play.ogg"]}},
+            "assets/minecraft/sounds/custom/play.ogg": OGG,
+        }, "custom/play.ogg",
+            "assets/minecraft/sounds/custom/play.ogg.ogg")
+
+    def test_name_with_ogg_suffix_passes_with_double_ogg_file(self):
+        # Issue #88: the one arrangement the client would actually play.
+        self.assertPasses({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                "custom/play.ogg", {"name": "custom/play2.ogg"}]}},
+            "assets/minecraft/sounds/custom/play.ogg.ogg": OGG,
+            "assets/minecraft/sounds/custom/play2.ogg.ogg": OGG,
+        })
+
+    def test_uppercase_ogg_suffix_is_not_normalised_away(self):
+        # Issue #88: "X.OGG"-style suffixes are not stripped either; the
+        # client appends ".ogg" to the given name verbatim.
+        self.assertFailsWith({
+            "pack.mcmeta": valid_pack(),
+            "assets/minecraft/sounds.json":
+                {"custom.test": {"sounds": ["custom/play.OGG"]}},
+            "assets/minecraft/sounds/custom/play.ogg": OGG,
+        }, "assets/minecraft/sounds/custom/play.OGG.ogg")
+
     def test_namespaced_reference_resolves(self):
         self.assertPasses({
             "pack.mcmeta": valid_pack(),
@@ -455,7 +525,11 @@ class SoundTests(unittest.TestCase):
                            ("volume", True), ("pitch", True),
                            ("weight", "heavy"), ("weight", 1.5),
                            ("weight", True), ("stream", "yes"),
-                           ("stream", 1)):
+                           ("stream", 1),
+                           ("attenuation_distance", "far"),
+                           ("attenuation_distance", 1.5),
+                           ("attenuation_distance", True),
+                           ("preload", "yes"), ("preload", 1)):
             with self.subTest(field=field, bad=bad):
                 self.assertFailsWith({
                     "pack.mcmeta": valid_pack(),
@@ -463,6 +537,23 @@ class SoundTests(unittest.TestCase):
                         {"name": "custom/present", field: bad}]}},
                     "assets/minecraft/sounds/custom/present.ogg": OGG,
                 }, "sounds.json", "custom/present", f"'{field}'")
+
+    def test_attenuation_distance_zero_and_out_of_range_fail(self):
+        # Issue #75: wiki states attenuation_distance cannot be 0 and
+        # exceeding the signed 32-bit integer limit fails the file.
+        # Negative in-range values are out of scope (matching #53).
+        for bad, needle in ((0, "cannot be 0"),
+                            (2147483648, "32-bit"),
+                            (-2147483649, "32-bit")):
+            with self.subTest(bad=bad):
+                self.assertFailsWith({
+                    "pack.mcmeta": valid_pack(),
+                    "assets/minecraft/sounds.json": {"custom.test": {"sounds": [
+                        {"name": "custom/present",
+                         "attenuation_distance": bad}]}},
+                    "assets/minecraft/sounds/custom/present.ogg": OGG,
+                }, "sounds.json", "custom/present",
+                    "'attenuation_distance'", needle)
 
     def test_wrong_typed_event_scalars_fail(self):
         for field, bad in (("replace", "yes"), ("replace", 1),
@@ -484,9 +575,11 @@ class SoundTests(unittest.TestCase):
                 "subtitle": "subtitles.custom.test",
                 "sounds": [
                     {"name": "custom/present", "volume": 1, "pitch": 0.5,
-                     "weight": 2, "stream": True},
+                     "weight": 2, "stream": True,
+                     "attenuation_distance": 16, "preload": True},
                     {"name": "custom/present2", "volume": 1.5, "pitch": 2,
-                     "weight": 1, "stream": False},
+                     "weight": 1, "stream": False,
+                     "attenuation_distance": 2147483647, "preload": False},
                 ]}},
             "assets/minecraft/sounds/custom/present.ogg": OGG,
             "assets/minecraft/sounds/custom/present2.ogg": OGG,
@@ -591,7 +684,7 @@ class SizeBudgetReportTest(unittest.TestCase):
             ("strip.png.mcmeta", b'{"animation":{"frametime":1}}'),
             ("under.png", make_png(1023, 1023, (0, 128, 128))),  # under threshold
             ("thing_n.png", make_png(8, 8, (255, 255, 0))),    # PBR map
-            ("thing_s.png.mcmeta", b'{"texture":{}}'),         # PBR companion
+            ("thing_n.png.mcmeta", b'{"texture":{}}'),         # PBR companion
         ]
         with tempfile.TemporaryDirectory() as td:
             zpath = Path(td) / "fixture.zip"
@@ -623,7 +716,7 @@ class SizeBudgetReportTest(unittest.TestCase):
         self.assertNotIn("1023x1023", out)
 
         # PBR totals and largest-entries section.
-        pbr_total = infos["thing_n.png"].compress_size + infos["thing_s.png.mcmeta"].compress_size
+        pbr_total = infos["thing_n.png"].compress_size + infos["thing_n.png.mcmeta"].compress_size
         self.assertIn(f"PBR maps (_n/_s): 2 entries, {pbr_total:,} compressed bytes", out)
         self.assertIn("largest entries by compressed size:", out)
 
@@ -852,20 +945,20 @@ class OggStructureTest(unittest.TestCase):
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
-            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(VORBIS_ID),
             make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
             make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
-            make_ogg_page(b"audio packet", header_type=0, seq=3)))
+            make_ogg_page(b"audio packet", header_type=0x04, seq=3)))
 
     def test_valid_empty_body_page_passes(self):
         # Empty-body page is valid as a later page; the first page must
         # still carry the Vorbis identification header (issue #51), and
         # the comment/setup header packets must still follow (issue #63).
         self.assertOggPasses(make_ogg(
-            make_ogg_page(b"\x01vorbis" + b"\x00" * 23),
+            make_ogg_page(VORBIS_ID),
             make_ogg_page(b"", header_type=0, seq=1),
             make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
-            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=3)))
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=3)))
 
     def test_signature_only_fails(self):
         self.assertOggFails(b"OggS", "truncated")
@@ -897,10 +990,10 @@ class OggStructureTest(unittest.TestCase):
         self.assertOggFails(bytes(data), "CRC")
 
     def test_second_page_missing_capture_fails(self):
-        self.assertOggFails(OGG + b"X" * 30, "OggS")
+        self.assertOggFails(OGG_NO_EOS + b"X" * 30, "OggS")
 
     def test_trailing_data_after_final_page_fails(self):
-        self.assertOggFails(OGG + b"junk", "truncated")
+        self.assertOggFails(OGG_NO_EOS + b"junk", "truncated")
 
     def test_loose_signature_only_ogg_fails(self):
         rc, out = run_validator_loose({
@@ -1051,11 +1144,12 @@ class PngMcmetaAnimationTest(unittest.TestCase):
 
     def test_orphan_mcmeta_still_type_checks_without_sibling(self):
         # No sibling PNG: dimension/range checks are skipped, not crashed on,
-        # but type checks that need no dimensions still apply.
-        self.assertAnimPasses({"animation": {"frametime": 1, "frames": [0]}},
-                              png=False)
+        # but the orphan itself is reported (issue #71) and type checks that
+        # need no dimensions still apply. See tests/test_orphan_png_mcmeta.py.
+        self.assertAnimFails({"animation": {"frametime": 1, "frames": [0]}},
+                             "orphan", png=False)
         self.assertAnimFails({"animation": {"frametime": -1}},
-                             "frametime", png=False)
+                             "frametime", "orphan", png=False)
 
     def test_loose_bad_mcmeta_fails_and_valid_passes(self):
         bad = {self.PNG: make_png(16, 16, (255, 0, 0)),
@@ -1068,6 +1162,125 @@ class PngMcmetaAnimationTest(unittest.TestCase):
                 self.MCMETA: {"animation": {
                     "frametime": 2,
                     "frames": [0, {"index": 1, "time": 3}]}}}
+        rc, out = run_validator_loose(good)
+        self.assertEqual(rc, 0, out)
+
+
+class PngMcmetaTextureTest(unittest.TestCase):
+    """Semantically invalid .png.mcmeta texture metadata (issue #109).
+
+    The texture section (blur/clamp booleans) is checked independently
+    of the animation section, so a texture-only file (no "animation"
+    key) must not skip validation.
+    """
+
+    PNG = "assets/minecraft/textures/test.png"
+    MCMETA = PNG + ".mcmeta"
+
+    def run_mcmeta(self, mcmeta, png=None):
+        entries = {"pack.mcmeta": valid_pack(), self.MCMETA: mcmeta}
+        if png is not False:
+            entries[self.PNG] = make_png(16, 16, (255, 0, 0)) if png is None else png
+        return run_validator(entries)
+
+    def assertTextureFails(self, mcmeta, *needles, png=None):
+        rc, out = self.run_mcmeta(mcmeta, png=png)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(self.MCMETA, out)
+        self.assertNotIn("Traceback", out)
+        for n in needles:
+            self.assertIn(n, out)
+
+    def assertTexturePasses(self, mcmeta, png=None):
+        rc, out = self.run_mcmeta(mcmeta, png=png)
+        self.assertEqual(rc, 0, out)
+
+    # --- texture shape -----------------------------------------------------
+
+    def test_non_object_texture_fails(self):
+        for bad in ("yes", 5, [], None, True):
+            with self.subTest(bad=bad):
+                self.assertTextureFails({"texture": bad}, "texture")
+
+    # --- blur / clamp types --------------------------------------------------
+
+    def test_blur_nonboolean_fails(self):
+        for bad in ("yes", 1, 0, 1.5, None, [], {}):
+            with self.subTest(bad=bad):
+                self.assertTextureFails(
+                    {"texture": {"blur": bad}}, "texture.blur")
+
+    def test_clamp_nonboolean_fails(self):
+        for bad in ("yes", 1, 0, 1.5, None, [], {}):
+            with self.subTest(bad=bad):
+                self.assertTextureFails(
+                    {"texture": {"clamp": bad}}, "texture.clamp")
+
+    def test_blur_and_clamp_both_wrong_report_both(self):
+        self.assertTextureFails(
+            {"texture": {"blur": "yes", "clamp": 1}},
+            "texture.blur", "texture.clamp")
+
+    # --- independence from the animation branch ------------------------------
+
+    def test_texture_only_file_is_validated_without_animation(self):
+        # No "animation" key: validation must still fire (the pre-fix
+        # `if "animation" not in parsed: continue` skipped these files).
+        self.assertTextureFails({"texture": {"blur": 1}}, "texture.blur")
+
+    def test_bad_texture_fails_alongside_valid_animation(self):
+        self.assertTextureFails(
+            {"animation": {"frametime": 1, "frames": [0]},
+             "texture": {"clamp": "no"}},
+            "texture.clamp")
+
+    def test_bad_texture_and_bad_animation_both_reported(self):
+        self.assertTextureFails(
+            {"animation": {"frametime": -1},
+             "texture": {"blur": 1}},
+            "texture.blur", "frametime")
+
+    def test_bad_texture_still_reported_on_orphan(self):
+        self.assertTextureFails(
+            {"texture": {"blur": 1}},
+            "texture.blur", "orphan", png=False)
+
+    # --- valid shapes ----------------------------------------------------------
+
+    def test_valid_texture_shapes_pass(self):
+        for good in ({"texture": {"blur": True}},
+                     {"texture": {"clamp": False}},
+                     {"texture": {"blur": True, "clamp": False}},
+                     {"texture": {"blur": False, "clamp": True}},
+                     {"texture": {}}):
+            with self.subTest(good=good):
+                self.assertTexturePasses(good)
+
+    def test_valid_texture_alongside_animation_passes(self):
+        self.assertTexturePasses(
+            {"animation": {"frametime": 1, "frames": [0]},
+             "texture": {"blur": True, "clamp": True}})
+
+    def test_no_texture_section_passes(self):
+        self.assertTexturePasses({})
+        self.assertTexturePasses({"animation": {"frametime": 1}})
+
+    def test_unknown_texture_key_is_out_of_scope(self):
+        # Consistent with the animation pass: unknown keys are ignored.
+        self.assertTexturePasses({"texture": {"blur": True, "bogus": 1}})
+
+    # --- loose tree --------------------------------------------------------------
+
+    def test_loose_bad_texture_fails_and_valid_passes(self):
+        bad = {self.PNG: make_png(16, 16, (255, 0, 0)),
+               self.MCMETA: {"texture": {"clamp": 1}}}
+        rc, out = run_validator_loose(bad)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(self.MCMETA, out)
+        self.assertIn("texture.clamp", out)
+
+        good = {self.PNG: make_png(16, 16, (255, 0, 0)),
+                self.MCMETA: {"texture": {"blur": True, "clamp": False}}}
         rc, out = run_validator_loose(good)
         self.assertEqual(rc, 0, out)
 
@@ -1121,6 +1334,69 @@ class EntryNameTest(unittest.TestCase):
             "assets/minecraft/textures/block/good_name-1.0.png",
             "assets/minecraft/textures/block/a0.png",
         ])
+        self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+
+class EntryNameSegmentTest(unittest.TestCase):
+    """Absolute / empty-segment / dot-segment zip entry names must fail (#48).
+
+    The charset check for #38 is necessary but not sufficient: the Java
+    client looks entries up by constructed paths such as
+    assets/<namespace>/<path>, so a stored name with a leading slash, an
+    empty segment (double slash), or a '.' / '..' segment can never be
+    matched and is a silent dead entry. All of these names satisfy the
+    [a-z0-9_.-/]+ charset fullmatch, so segment structure must be checked
+    in addition.
+    """
+
+    BAD_NAMES = [
+        "../evil.png",
+        "assets/minecraft/../../evil.png",
+        "/pack.mcmeta",
+        "assets//x.png",
+        "./assets/x.png",
+        "assets/minecraft/textures/block/./stone.png",
+        "assets/minecraft/textures/block/../stone.png",
+        "assets//block/",  # directory entry, but with an empty segment
+    ]
+
+    def run_entries(self, extra_names):
+        png = make_png(8, 8, (1, 2, 3))
+        with tempfile.TemporaryDirectory() as td:
+            with zipfile.ZipFile(Path(td) / "pack.zip", "w") as zf:
+                zf.writestr("pack.mcmeta", PACK_MCMETA)
+                for name in extra_names:
+                    if name.endswith("/"):
+                        data = b""  # directory entry
+                    elif name.endswith(".mcmeta"):
+                        data = PACK_MCMETA
+                    else:
+                        data = png
+                    # Plant the raw stored name: ZipInfo/writestr may
+                    # normalise leading "/" or "./" prefixes.
+                    info = zipfile.ZipInfo(name)
+                    info.filename = name
+                    zf.writestr(info, data)
+            result = run_validator_dir(td)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_absolute_and_dot_segment_entries_rejected(self):
+        for entry in self.BAD_NAMES:
+            with self.subTest(entry=entry):
+                rc, out = self.run_entries([entry])
+                self.assertEqual(rc, 1, f"expected exit 1 for {entry!r}:\n{out}")
+                self.assertIn(entry, out)
+                self.assertIn("invalid zip entry name", out)
+
+    def test_plain_names_accepted(self):
+        rc, out = self.run_entries([
+            "assets/minecraft/textures/block/good_name-1.0.png",
+            "assets/minecraft/textures/block/a0.png",
+        ])
+        self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
+
+    def test_directory_entry_trailing_slash_accepted(self):
+        rc, out = self.run_entries(["assets/minecraft/textures/block/"])
         self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
 
 
@@ -1220,6 +1496,135 @@ class DeepJsonTest(unittest.TestCase):
         ])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+
+CORRUPTIBLE = "assets/minecraft/data.txt"
+CORRUPTIBLE_PAYLOAD = b"hello romanica corrupt me " * 200
+
+
+def _zip_info(path, filename):
+    with zipfile.ZipFile(path) as zf:
+        return {i.filename: i for i in zf.infolist()}[filename]
+
+
+def _central_dir_offset(data, info):
+    pos = 0
+    while True:
+        idx = data.find(b"PK\x01\x02", pos)
+        if idx == -1:
+            raise AssertionError("central directory entry not found")
+        local_off, = struct.unpack_from("<I", data, idx + 42)
+        if local_off == info.header_offset:
+            return idx
+        pos = idx + 4
+
+
+def corrupt_deflated_stream(path, filename):
+    data = bytearray(Path(path).read_bytes())
+    info = _zip_info(path, filename)
+    nlen, elen = struct.unpack_from("<HH", data, info.header_offset + 26)
+    start = info.header_offset + 30 + nlen + elen
+    mid = start + info.compress_size // 2
+    for i in range(mid, min(mid + 8, start + info.compress_size)):
+        data[i] ^= 0xFF
+    Path(path).write_bytes(bytes(data))
+
+
+def rewrite_compression_method(path, filename, method):
+    data = bytearray(Path(path).read_bytes())
+    info = _zip_info(path, filename)
+    struct.pack_into("<H", data, info.header_offset + 8, method)
+    struct.pack_into("<H", data, _central_dir_offset(data, info) + 10, method)
+    Path(path).write_bytes(bytes(data))
+
+
+def corrupt_stored_crc(path, filename):
+    data = bytearray(Path(path).read_bytes())
+    idx = _central_dir_offset(data, _zip_info(path, filename))
+    crc, = struct.unpack_from("<I", data, idx + 16)
+    struct.pack_into("<I", data, idx + 16, crc ^ 0xFFFFFFFF)
+    Path(path).write_bytes(bytes(data))
+
+
+class ZipEntryIntegrityTest(unittest.TestCase):
+    """Corrupt/unsupported zip entries are named ERRORs, never a crash (#43)."""
+
+    def assertZipFails(self, result, *needles):
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, out)
+        self.assertIn("ERROR:", result.stdout)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("error(s)", result.stdout)  # summary still printed
+        for n in needles:
+            self.assertIn(n, result.stdout)
+
+    def run_mutated(self, mutate):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "pack.zip"
+            write_zip(zpath, [
+                ("pack.mcmeta", PACK_MCMETA),
+                (CORRUPTIBLE, CORRUPTIBLE_PAYLOAD),
+                ("bad.png", b"this is not a png"),
+            ])
+            mutate(zpath, CORRUPTIBLE)
+            return run_validator_dir(td)
+
+    def test_corrupt_deflated_entry_stream(self):
+        result = self.run_mutated(corrupt_deflated_stream)
+        # bad.png after the corrupt entry is still reported: the run continues.
+        self.assertZipFails(result, CORRUPTIBLE, "corrupt or unreadable", "bad.png")
+
+    def test_bad_crc32_entry(self):
+        result = self.run_mutated(corrupt_stored_crc)
+        self.assertZipFails(result, CORRUPTIBLE, "Bad CRC-32")
+
+    def test_unsupported_method_99(self):
+        result = self.run_mutated(
+            lambda p, n: rewrite_compression_method(p, n, 99))
+        self.assertZipFails(result, CORRUPTIBLE,
+                            "unsupported compression method", "99")
+
+    def test_bzip2_entry_is_unsupported(self):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "pack.zip"
+            try:
+                with zipfile.ZipFile(zpath, "w") as zf:
+                    zf.writestr("pack.mcmeta", PACK_MCMETA,
+                                compress_type=zipfile.ZIP_DEFLATED)
+                    zf.writestr(CORRUPTIBLE, CORRUPTIBLE_PAYLOAD,
+                                compress_type=zipfile.ZIP_BZIP2)
+            except (RuntimeError, OSError) as e:
+                self.skipTest(f"bzip2 unavailable in this Python build: {e}")
+            result = run_validator_dir(td)
+        self.assertZipFails(result, CORRUPTIBLE,
+                            "unsupported compression method",
+                            str(zipfile.ZIP_BZIP2))
+
+    def test_stored_entry_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "pack.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("pack.mcmeta", PACK_MCMETA,
+                            compress_type=zipfile.ZIP_STORED)
+                zf.writestr(CORRUPTIBLE, CORRUPTIBLE_PAYLOAD,
+                            compress_type=zipfile.ZIP_STORED)
+            result = run_validator_dir(td)
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, out)
+        self.assertNotIn("Traceback", out)
+
+    def test_valid_zip_after_corrupt_zip_still_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "a_bad.zip"
+            good = Path(td) / "z_good.zip"
+            entries = [("pack.mcmeta", PACK_MCMETA),
+                       (CORRUPTIBLE, CORRUPTIBLE_PAYLOAD)]
+            write_zip(bad, entries)
+            write_zip(good, entries)
+            corrupt_deflated_stream(bad, CORRUPTIBLE)
+            result = run_validator_dir(td)
+        self.assertZipFails(result, CORRUPTIBLE, "z_good.zip",
+                            "size budget for z_good.zip", "2 zip(s)")
 
 
 if __name__ == "__main__":

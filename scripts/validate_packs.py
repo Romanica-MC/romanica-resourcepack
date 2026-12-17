@@ -10,24 +10,45 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     with non-zero width/height and legal bit-depth/color-type/compression/
     filter/interlace fields, at least one IDAT whose concatenated payload
     inflates as a zlib stream to exactly the raw length the IHDR geometry
-    (dimensions, bit depth, color type, interlace passes) requires, an
+    (dimensions, bit depth, color type, interlace passes) requires with
+    every scanline filter byte (including each Adam7 pass) in 0 to 4
+    (issue #103), an
     IEND with no trailing data, and chunk semantics (issue #58): no unknown
     critical chunks, PLTE at most once before IDAT with a length that is a
     multiple of 3 (required for color type 3, forbidden for color types
     0/4), and tRNS at most once before IDAT and forbidden for the alpha
-    color types 4 and 6; chunk ordering (issue #64): the IDAT chunks must
-    be consecutive, with no other chunk between them
+    color types 4 and 6, and ancillary singletons (issue #73: gAMA, cHRM,
+    iCCP, sBIT, sRGB, bKGD, hIST, pHYs and tIME at most once each, bKGD
+    after PLTE when PLTE is present and before IDAT, hIST after PLTE and
+    before IDAT), with spec payload shapes (issue #74: gAMA 4 bytes, sRGB
+    1 byte with intent 0-3, cHRM 32 bytes, pHYs 9 bytes with unit 0/1,
+    tIME 7 bytes, bKGD length by color type, sBIT length by channel
+    count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated name plus a
+    zero compression byte); chunk ordering (issue #64): the IDAT chunks
+    must be consecutive, with no other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
     and stream-semantically a Vorbis stream (issues #51, #63): the first three
     packets (reassembled across continuation pages) are the Vorbis header
     packets (>=30-byte identification header 0x01 + "vorbis", comment header
-    0x03 + "vorbis", setup header 0x05 + "vorbis"), and a stream ending before
-    the third packet completes is truncated; BOS only on the first page,
+    0x03 + "vorbis", setup header 0x05 + "vorbis" at least 8 bytes, so the
+    vorbis_codebook_count byte at offset 7 is present, issue #89), and a stream
+    ending before the third packet completes is truncated; the identification
+    header's
+    fixed-offset fields are valid (issue #70: version uint32 LE at offset 7
+    is 0, channels at offset 11 and sample rate uint32 LE at offset 12 are
+    at least 1, blocksize byte at offset 28 has both exponents in 6..13
+    with blocksize_0 <= blocksize_1 per issue #99, framing bit at offset
+    29 has its LSB set); BOS only on the
+    first page,
     sequence numbers starting at 0 and incrementing by one, a constant serial
     per stream, and the continued-packet flag agreeing with whether the
     previous page ended mid-packet (last segment 255)
+  - each zip entry uses STORED or DEFLATED compression (the only methods the
+    Java client reads) and reads back cleanly — corrupt, truncated, bad-CRC,
+    or unsupported-method entries are named ERRORs, never a crash, and the
+    remaining entries/zips are still checked
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -36,7 +57,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     Int, Int Array or {min_inclusive, max_inclusive} matching the min/max
     majors, and the deprecated pack_format/supported_formats fields are
     required when the pack supports old resource formats (< 65) and
-    supported_formats must be absent when it does not. The overlays
+    supported_formats must be absent when it does not. ``description``
+    is a required text component (String, JSON Array, or JSON Object).
+    The overlays
     section (root ``overlays.entries`` per the wiki; validated in any
     placement) is an array of overlay objects, each requiring a string
     ``directory`` that exists in the pack and a ``min_format`` <=
@@ -46,17 +69,30 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - sounds.json sits at assets/<namespace>/sounds.json (not the ignored
     assets/<namespace>/sounds/sounds.json) and every file it references
     resolves to an .ogg in the same pack, per the Wiki "sounds.json" spec.
+    The client appends ".ogg" unconditionally (issue #88), so a name
+    ending in ".ogg" resolves to a ".ogg.ogg" file, not to itself.
     A sound entry's type must be "file" (the default) or "event"; an
     "event" entry's name must resolve to an event defined in the target
     namespace's sounds.json when that file is in the same pack (references
     into namespaces with no sounds.json here are defined elsewhere).
-    Entry 'volume'/'pitch' must be numbers, 'weight' an integer and
-    'stream' a boolean; event-level 'replace' must be a boolean and
-    'subtitle' a string.
+    Entry 'volume'/'pitch' must be numbers, 'weight' an integer,
+    'stream'/'preload' booleans and 'attenuation_distance' a non-zero
+    integer within the signed 32-bit range; event-level 'replace' must
+    be a boolean and 'subtitle' a string. Top-level sound event keys
+    must be valid resource locations ([namespace:]path — namespace
+    [a-z0-9_.-], path [a-z0-9_./-]; issue #97): a key the client can
+    never register is dead configuration that silently never plays.
     https://minecraft.wiki/w/Sounds.json
   - each zip entry name is addressable as a resource location (lowercase a-z,
     0-9 and / . _ - only; anything else, e.g. uppercase, a space or a backslash
-    separator, is a name the Java client can never load)
+    separator, is a name the Java client can never load), and its segments are
+    addressable too: no leading slash, no empty segment, and no '.' or '..'
+    segment — the client looks entries up by constructed paths such as
+    assets/<namespace>/<path>, so such a name can never be matched (a single
+    trailing slash on a directory entry is fine)
+  - each .png.mcmeta has its sibling .png (same path minus .mcmeta) in the
+    same pack; an orphan .png.mcmeta whose sibling is absent is an error
+    (issue #71)
   - each .png.mcmeta "animation" object is semantically valid against its
     sibling PNG: animation is an object, width/height/frametime are positive
     ints when present, the effective frame size (width defaults to the image
@@ -82,6 +118,18 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     https://minecraft.wiki/w/Items_model_definition
     https://minecraft.wiki/w/Equipment
     https://minecraft.wiki/w/Atlas
+  - each model definition at assets/<namespace>/models/<path>.json is
+    type-shape sane (issue #110): the root is an object (an empty {}
+    root is a loadable empty model and passes); "parent", "credit" and
+    "gui_light" are strings when present; "ambientocclusion" is a
+    boolean when present; "textures" is an object of strings when
+    present; "elements" is an array of objects when present, each with
+    "from"/"to" arrays of exactly 3 numbers when present and "faces" an
+    object when present whose values are objects with a string
+    "texture" when present. Display transforms, overrides, element
+    rotation objects, uv/tintindex and parent/texture reference
+    resolution are out of scope, per the Wiki "Model" spec.
+    https://minecraft.wiki/w/Model
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
 the largest entries. The budget is report-only — it never affects the exit code
@@ -118,6 +166,9 @@ def _make_ogg_crc_table():
 _OGG_CRC_TABLE = _make_ogg_crc_table()
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
 ENTRY_NAME_RE = re.compile(r"[a-z0-9_.\-/]+")
+# Sound event keys are registered by the client as resource locations:
+# optional namespace ([a-z0-9_.-]+) + path ([a-z0-9_./-]+), issue #97.
+SOUND_EVENT_KEY_RE = re.compile(r"(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+")
 OVERSIZE_PX = 1024
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
 TOP_ENTRIES = 10
@@ -163,43 +214,99 @@ PNG_ADAM7_PASSES = (
     (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
     (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
 )
+# Ancillary chunk types that may appear at most once per file (PNG
+# specification, chunk multiplicity rules); all other ancillary types
+# (tEXt, zTXt, iTXt, sPLT, ...) may repeat.
+PNG_SINGLETON_CHUNKS = {
+    b"gAMA", b"cHRM", b"iCCP", b"sBIT", b"sRGB",
+    b"bKGD", b"hIST", b"pHYs", b"tIME",
+}
 
 
-def _expected_inflated_len(width, height, bit_depth, color_type, interlace):
-    """Raw (inflated IDAT) byte count the IHDR geometry requires.
+def _scanline_segments(width, height, bit_depth, color_type, interlace):
+    """(row length, row count) per pass, in inflated-stream order.
 
     Every scanline costs one filter byte plus ceil(pixels * channels *
-    bit_depth / 8) data bytes; interlaced images sum that over the seven
-    Adam7 passes, empty passes contributing nothing.
+    bit_depth / 8) data bytes; interlaced images have one segment per
+    non-empty Adam7 pass. Compact (at most 7 entries) however tall the
+    IHDR claims to be, so a crafted declaration cannot force a huge
+    per-row list.
     """
     channels = PNG_CHANNELS[color_type]
 
-    def pass_len(pw, ph):
-        if pw <= 0 or ph <= 0:
-            return 0
-        return ph * (1 + (pw * channels * bit_depth + 7) // 8)
+    def row_len(pw):
+        return 1 + (pw * channels * bit_depth + 7) // 8
 
     if not interlace:
-        return pass_len(width, height)
-    total = 0
+        if width <= 0 or height <= 0:
+            return []
+        return [(row_len(width), height)]
+    segments = []
     for x0, y0, dx, dy in PNG_ADAM7_PASSES:
         pw = (width - x0 + dx - 1) // dx if width > x0 else 0
         ph = (height - y0 + dy - 1) // dy if height > y0 else 0
-        total += pass_len(pw, ph)
-    return total
+        if pw > 0 and ph > 0:
+            segments.append((row_len(pw), ph))
+    return segments
 
 
-def _inflate_idat(idat_data: bytes, expected: int):
-    """(inflated length, error or None) for concatenated IDAT payloads.
+def _expected_inflated_len(width, height, bit_depth, color_type, interlace):
+    """Raw (inflated IDAT) byte count the IHDR geometry requires."""
+    return sum(row_len * count for row_len, count in
+               _scanline_segments(width, height, bit_depth, color_type,
+                                  interlace))
+
+
+def _inflate_idat(idat_data: bytes, expected: int, scanlines=()):
+    """(inflated length, error or None, filter error or None).
 
     Streams the inflation in bounded chunks and stops once the output
     exceeds `expected`, so a crafted entry cannot force unbounded
     allocation. A stream that errors, never reaches its end, or has
     trailing bytes after its end is not a well-formed zlib stream.
+
+    When `scanlines` ((row length, row count) segments from
+    _scanline_segments) is given, the first byte of every scanline is
+    value-checked as the data streams past (PNG defines filter types
+    0-4 only, issue #103); the first offending filter type is returned
+    as the third value instead of failing mid-stream, so the caller
+    can report a length mismatch first when the scanline boundaries
+    cannot be trusted. Only the bytes at scanline starts are
+    inspected, and at most one 64 KiB chunk is held at a time.
     """
     inflater = zlib.decompressobj()
     total = 0
     pos = 0
+    filter_problem = None
+    seg_index = 0
+    rows_left = scanlines[0][1] if scanlines else 0
+    col = 0  # offset within the current scanline; 0 = next byte is a filter byte
+    scanline = 0  # stream-order scanline index of the current row
+
+    def check_filters(chunk):
+        nonlocal seg_index, rows_left, col, scanline, filter_problem
+        if filter_problem is not None:
+            return
+        i = 0
+        while i < len(chunk) and seg_index < len(scanlines):
+            row_len = scanlines[seg_index][0]
+            if col == 0 and chunk[i] > 4:
+                filter_problem = (
+                    f"invalid scanline filter type {chunk[i]} at offset "
+                    f"{total + i} (scanline {scanline}, expected 0 to 4)")
+                return
+            take = min(row_len - col, len(chunk) - i)
+            i += take
+            col += take
+            if col == row_len:
+                col = 0
+                scanline += 1
+                rows_left -= 1
+                if rows_left == 0:
+                    seg_index += 1
+                    if seg_index < len(scanlines):
+                        rows_left = scanlines[seg_index][1]
+
     try:
         while not inflater.eof:
             if inflater.unconsumed_tail:
@@ -211,17 +318,22 @@ def _inflate_idat(idat_data: bytes, expected: int):
                 pos += len(chunk)
             else:
                 break
-            total += len(inflater.decompress(chunk, 65536))
+            inflated_chunk = inflater.decompress(chunk, 65536)
+            check_filters(inflated_chunk)
+            total += len(inflated_chunk)
             if total > expected:
                 return total, (f"IDAT inflated length exceeds expected "
-                               f"{expected} bytes for IHDR geometry")
+                               f"{expected} bytes for IHDR geometry"), \
+                    filter_problem
     except zlib.error as e:
-        return total, f"IDAT data is not a valid zlib stream ({e})"
+        return total, f"IDAT data is not a valid zlib stream ({e})", \
+            filter_problem
     if not inflater.eof:
-        return total, "IDAT data is a truncated zlib stream"
+        return total, "IDAT data is a truncated zlib stream", filter_problem
     if inflater.unused_data or pos < len(idat_data):
-        return total, "IDAT zlib stream has trailing data after its end"
-    return total, None
+        return total, "IDAT zlib stream has trailing data after its end", \
+            filter_problem
+    return total, None, filter_problem
 
 
 def _png_structure_error(data: bytes):
@@ -250,12 +362,37 @@ def _png_structure_error(data: bytes):
     sequence, so no other chunk may appear between them; once a non-IDAT
     chunk follows an IDAT, any later IDAT is an error. A chunk after the
     final IDAT does not intervene and is unaffected by this rule.
+
+    Scanline filters (issue #103): the first byte of every scanline in
+    the inflated IDAT — including each Adam7 pass of an interlaced
+    image — must be a filter type 0 to 4; the PNG specification
+    defines no others and decoders reject them. The check runs while
+    streaming the inflation (bounded, as above) and is reported once
+    the inflated length matches the geometry, so a length mismatch
+    is still named as one when the boundaries cannot be trusted.
+
+    Ancillary singletons (issue #73): gAMA, cHRM, iCCP, sBIT, sRGB, bKGD,
+    hIST, pHYs and tIME may appear at most once each; bKGD must precede
+    IDAT and follow PLTE when a PLTE chunk is present (a bKGD seen before
+    any PLTE is an error only once a PLTE does appear), and hIST must
+    follow PLTE and precede IDAT.
+
+    Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
+    1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
+    9 bytes with unit specifier 0 or 1, tIME is 7 bytes, bKGD is
+    2 bytes for color type 0 / 1 for color type 3 / 6 for color types
+    2, 4 and 6, sBIT is one byte per channel of the color type, hIST
+    is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
+    non-empty profile name followed by a compression-method byte
+    that must be 0 (the profile data itself is not inflated).
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
     pos = len(PNG_SIGNATURE)
     seen_ihdr = seen_idat = seen_iend = seen_plte = seen_trns = False
     idat_gap = None  # (type, offset) of first non-IDAT chunk after an IDAT
+    seen_singletons = set()
+    bkgd_before_plte = None  # offset of a bKGD seen before any PLTE chunk
     plte_entries = 0
     ihdr_fields = None  # (width, height, bit_depth, color_type, interlace)
     idat_parts = []
@@ -308,6 +445,10 @@ def _png_structure_error(data: bytes):
             bit_depth, color_type = ihdr_fields[2], ihdr_fields[3]
             if seen_plte:
                 return "duplicate PLTE chunk (PLTE may appear at most once)"
+            if bkgd_before_plte is not None:
+                return (f"bKGD chunk must appear after PLTE "
+                        f"(bKGD at offset {bkgd_before_plte} precedes PLTE "
+                        f"at offset {pos})")
             if seen_idat:
                 return (f"PLTE chunk must precede IDAT (PLTE at offset {pos} "
                         f"appears after IDAT)")
@@ -352,6 +493,82 @@ def _png_structure_error(data: bytes):
                             f"(expected 1 to {plte_entries} bytes, at most the "
                             f"number of PLTE palette entries)")
             seen_trns = True
+        elif ctype in PNG_SINGLETON_CHUNKS:
+            name = ctype.decode()
+            if ctype in seen_singletons:
+                return (f"duplicate {name} chunk ({name} may appear at "
+                        f"most once)")
+            if ctype == b"bKGD":
+                if seen_idat:
+                    return (f"bKGD chunk must precede IDAT (bKGD at offset "
+                            f"{pos} appears after IDAT)")
+                if not seen_plte:
+                    # Legal only if no PLTE chunk appears later; the PLTE
+                    # branch above rejects it if one does.
+                    bkgd_before_plte = pos
+                expected = {0: 2, 3: 1}.get(ihdr_fields[3], 6)
+                if length != expected:
+                    return (f"invalid bKGD chunk length {length} for "
+                            f"color type {ihdr_fields[3]} (expected "
+                            f"{expected} bytes)")
+            elif ctype == b"hIST":
+                if seen_idat:
+                    return (f"hIST chunk must precede IDAT (hIST at offset "
+                            f"{pos} appears after IDAT)")
+                if not seen_plte:
+                    return (f"hIST chunk must appear after PLTE (hIST at "
+                            f"offset {pos} precedes any PLTE chunk)")
+                if length != 2 * plte_entries:
+                    return (f"invalid hIST chunk length {length} "
+                            f"(expected {2 * plte_entries} bytes, 2 per "
+                            f"PLTE entry for {plte_entries} entries)")
+            elif ctype == b"gAMA":
+                if length != 4:
+                    return (f"invalid gAMA chunk length {length} "
+                            f"(expected 4)")
+            elif ctype == b"sRGB":
+                if length != 1:
+                    return (f"invalid sRGB chunk length {length} "
+                            f"(expected 1)")
+                if payload[0] > 3:
+                    return (f"invalid sRGB rendering intent {payload[0]} "
+                            f"(expected 0 to 3)")
+            elif ctype == b"cHRM":
+                if length != 32:
+                    return (f"invalid cHRM chunk length {length} "
+                            f"(expected 32)")
+            elif ctype == b"pHYs":
+                if length != 9:
+                    return (f"invalid pHYs chunk length {length} "
+                            f"(expected 9)")
+                if payload[8] not in (0, 1):
+                    return (f"invalid pHYs unit specifier {payload[8]} "
+                            f"(expected 0 or 1)")
+            elif ctype == b"tIME":
+                if length != 7:
+                    return (f"invalid tIME chunk length {length} "
+                            f"(expected 7)")
+            elif ctype == b"sBIT":
+                expected = PNG_CHANNELS[ihdr_fields[3]]
+                if length != expected:
+                    return (f"invalid sBIT chunk length {length} for "
+                            f"color type {ihdr_fields[3]} (expected "
+                            f"{expected} bytes, one per channel)")
+            elif ctype == b"iCCP":
+                nul = payload.find(b"\x00")
+                if nul < 0:
+                    return ("invalid iCCP chunk (profile name is not "
+                            "NUL-terminated)")
+                if nul == 0:
+                    return ("invalid iCCP chunk (profile name must not "
+                            "be empty)")
+                if nul + 1 >= length:
+                    return ("invalid iCCP chunk (missing compression "
+                            "method byte after profile name)")
+                if payload[nul + 1] != 0:
+                    return (f"invalid iCCP compression method "
+                            f"{payload[nul + 1]} (expected 0)")
+            seen_singletons.add(ctype)
         elif ctype == b"IDAT":
             if idat_gap is not None:
                 return (f"non-consecutive IDAT chunk at offset {pos} "
@@ -386,14 +603,20 @@ def _png_structure_error(data: bytes):
     if color_type == 3 and not seen_plte:
         return ("missing PLTE chunk (PLTE is required for color type 3 "
                 "indexed-color images)")
-    expected = _expected_inflated_len(width, height, bit_depth, color_type, interlace)
-    inflated, problem = _inflate_idat(b"".join(idat_parts), expected)
+    scanlines = _scanline_segments(width, height, bit_depth, color_type,
+                                   interlace)
+    expected = _expected_inflated_len(width, height, bit_depth, color_type,
+                                      interlace)
+    inflated, problem, filter_problem = _inflate_idat(
+        b"".join(idat_parts), expected, scanlines)
     if problem is not None:
         return problem
     if inflated != expected:
         return (f"IDAT inflated length {inflated} does not match expected "
                 f"{expected} bytes for {width}x{height} IHDR (bit depth "
                 f"{bit_depth}, color type {color_type}, interlace {interlace})")
+    if filter_problem is not None:
+        return filter_problem
     return None
 
 
@@ -401,20 +624,26 @@ VORBIS_ID_HEADER_PREFIX = b"\x01vorbis"
 VORBIS_ID_HEADER_LEN = 30  # packet type (1) + "vorbis" (6) + header fields (23)
 VORBIS_COMMENT_HEADER_PREFIX = b"\x03vorbis"
 VORBIS_SETUP_HEADER_PREFIX = b"\x05vorbis"
+# Setup decoding begins by reading the 8-bit vorbis_codebook_count at
+# offset 7 (Vorbis I spec), so a setup packet that ends right after the
+# 7-byte magic cannot be decoded at all (issue #89).
+VORBIS_SETUP_HEADER_LEN = 8  # packet type (1) + "vorbis" (6) + codebook count (1)
 # The three mandatory Vorbis header packets, in order: (prefix, minimum
 # length, ordinal, name, packet-type byte as shown in error messages).
-# Only the type+magic prefix is checked; the comment/setup header bodies
-# need a Vorbis decoder to parse and are out of scope (issue #63).
+# Only the type+magic prefix is checked (plus, for setup, that the byte
+# at offset 7 exists); the comment/setup header bodies need a Vorbis
+# decoder to parse and are out of scope (issues #63, #89).
 VORBIS_HEADER_PACKETS = (
     (VORBIS_ID_HEADER_PREFIX, VORBIS_ID_HEADER_LEN, "first",
      "identification header", "0x01"),
     (VORBIS_COMMENT_HEADER_PREFIX, len(VORBIS_COMMENT_HEADER_PREFIX), "second",
      "comment header", "0x03"),
-    (VORBIS_SETUP_HEADER_PREFIX, len(VORBIS_SETUP_HEADER_PREFIX), "third",
+    (VORBIS_SETUP_HEADER_PREFIX, VORBIS_SETUP_HEADER_LEN, "third",
      "setup header", "0x05"),
 )
 OGG_FLAG_CONTINUED = 0x01
 OGG_FLAG_BOS = 0x02
+OGG_FLAG_EOS = 0x04
 
 
 def _ogg_structure_error(data: bytes):
@@ -431,12 +660,25 @@ def _ogg_structure_error(data: bytes):
     continuation pages until a segment below 255 terminates them, must
     begin with the three mandatory Vorbis header packets (identification
     0x01 + "vorbis" at least 30 bytes, comment 0x03 + "vorbis", setup
-    0x05 + "vorbis"); a stream ending before the third packet completes
-    is truncated. BOS (0x02) marks only the first page; sequence numbers
+    0x05 + "vorbis" at least 8 bytes -- the vorbis_codebook_count byte
+    at offset 7 must be present (issue #89); setup content past that
+    byte is deliberately not checked, as full setup parsing needs a
+    Vorbis decoder); a stream ending before the third packet completes
+    is truncated. The identification header's fixed-offset fields are
+    checked on the reassembled packet (issue #70): version (uint32 LE
+    at offset 7) must be 0, channels (offset 11) and sample rate
+    (uint32 LE at offset 12) must be at least 1, the blocksize byte
+    (offset 28) must have both exponents in 6..13 with blocksize_0's
+    exponent not exceeding blocksize_1's (issue #99), and the framing
+    bit (offset 29) must have its LSB set; any length past 30 bytes is
+    deliberately not checked. BOS (0x02)
+    marks only the first page; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
     the stream; the continued-packet flag (0x01) on each page must agree
     with whether the previous page ended mid-packet (its last segment
-    being 255).
+    being 255). EOS (0x04, issue #104) marks only the last page: a page
+    carrying EOS with bytes following it, or a stream whose final page
+    lacks EOS, is an error (the stream is unterminated).
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
@@ -445,6 +687,8 @@ def _ogg_structure_error(data: bytes):
     first_serial = None
     expected_seq = 0
     prev_ended_mid_packet = False
+    last_page_pos = 0
+    last_page_had_eos = False
     header_packet = bytearray()
     header_packets_done = 0  # mandatory header packets completed so far (of 3)
     while pos < len(data):
@@ -491,6 +735,12 @@ def _ogg_structure_error(data: bytes):
             return (f"unexpected BOS (beginning-of-stream) flag on Ogg "
                     f"page {page} at offset {pos}: BOS marks only the "
                     f"first page")
+        is_eos = bool(header_type & OGG_FLAG_EOS)
+        if is_eos and page_end < len(data):
+            return (f"unexpected EOS (end-of-stream) flag on Ogg "
+                    f"page {page} at offset {pos}: EOS marks only the "
+                    f"last page of a logical stream, but "
+                    f"{len(data) - page_end} bytes follow")
         if seq != expected_seq:
             return (f"bad sequence number {seq} in Ogg page {page} at "
                     f"offset {pos} (expected {expected_seq}: sequence "
@@ -527,8 +777,67 @@ def _ogg_structure_error(data: bytes):
                                 f"least the {min_len}-byte "
                                 f"header starting with packet type {type_byte} "
                                 f"followed by 'vorbis')")
+                    if header_packets_done == 0:
+                        # Identification-header fixed fields (issue #70),
+                        # checked on the reassembled packet; the check
+                        # above guarantees at least 30 bytes are present.
+                        version, = struct.unpack_from(
+                            "<I", header_packet, 7)
+                        if version != 0:
+                            return (f"invalid Vorbis identification "
+                                    f"header version {version} in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(version at offset 7 must be 0)")
+                        if header_packet[11] == 0:
+                            return (f"invalid Vorbis identification "
+                                    f"header channels 0 in Ogg page "
+                                    f"{page} at offset {pos} (channels "
+                                    f"at offset 11 must be at least 1)")
+                        sample_rate, = struct.unpack_from(
+                            "<I", header_packet, 12)
+                        if sample_rate == 0:
+                            return (f"invalid Vorbis identification "
+                                    f"header sample rate 0 in Ogg page "
+                                    f"{page} at offset {pos} (sample "
+                                    f"rate at offset 12 must be at "
+                                    f"least 1)")
+                        # Blocksize byte (issue #99): low nibble is
+                        # blocksize_0's exponent, high nibble blocksize_1's;
+                        # each final blocksize is 2^exponent samples.
+                        blocksize_byte = header_packet[28]
+                        blocksize_0_exp = blocksize_byte & 0x0F
+                        blocksize_1_exp = (blocksize_byte >> 4) & 0x0F
+                        if not (6 <= blocksize_0_exp <= 13
+                                and 6 <= blocksize_1_exp <= 13):
+                            return (f"invalid Vorbis identification "
+                                    f"header blocksize byte "
+                                    f"0x{blocksize_byte:02x} in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(blocksize exponents "
+                                    f"{blocksize_0_exp}/{blocksize_1_exp} "
+                                    f"at offset 28 must be in 6..13, "
+                                    f"i.e. 64..8192 samples)")
+                        if blocksize_0_exp > blocksize_1_exp:
+                            return (f"invalid Vorbis identification "
+                                    f"header blocksize order in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(blocksize_0 exponent "
+                                    f"{blocksize_0_exp} at offset 28 "
+                                    f"must not exceed blocksize_1 "
+                                    f"exponent {blocksize_1_exp}: "
+                                    f"blocksize_0 must be less than or "
+                                    f"equal to blocksize_1)")
+                        if not (header_packet[29] & 0x01):
+                            return (f"invalid Vorbis identification "
+                                    f"header framing bit clear in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(framing byte "
+                                    f"0x{header_packet[29]:02x} at "
+                                    f"offset 29 must have its LSB set)")
                     header_packets_done += 1
                     header_packet = bytearray()
+        last_page_pos = pos
+        last_page_had_eos = is_eos
         prev_ended_mid_packet = bool(segments) and segments[-1] == 255
         expected_seq = (expected_seq + 1) & 0xFFFFFFFF
         pos = page_end
@@ -555,6 +864,10 @@ def _ogg_structure_error(data: bytes):
                 f"{min_len}-byte header starting with packet type "
                 f"{type_byte} followed by 'vorbis'; a Vorbis stream begins "
                 f"with identification, comment and setup header packets)")
+    if not last_page_had_eos:
+        return (f"missing EOS (end-of-stream) flag on final Ogg "
+                f"page {page - 1} at offset {last_page_pos}: stream is "
+                f"unterminated (EOS, 0x04, must be set on the last page)")
     return None
 
 
@@ -586,13 +899,19 @@ def _is_number(value) -> bool:
     return type(value) in (int, float)  # bool excluded: type(True) is bool
 
 
+# Distinct from None: json.loads("null") is None, and a parsed null
+# root must reach the semantic root checks, not be mistaken for
+# unparseable input already reported by check_entry.
+_UNPARSEABLE = object()
+
+
 def _parse_json(data: bytes):
     if data.startswith(b"\xef\xbb\xbf"):
         data = data[3:]
     try:
         return json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None  # already reported by check_entry
+        return _UNPARSEABLE  # already reported by check_entry
 
 
 def norm_format(value, is_max: bool = False):
@@ -738,12 +1057,19 @@ def _check_overlays(where: str, parsed, pack, entries) -> None:
 
 def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
     parsed = _parse_json(data)
-    if parsed is None:
+    if parsed is _UNPARSEABLE:
         return
     pack = parsed.get("pack") if isinstance(parsed, dict) else None
     if not isinstance(pack, dict):
         errors.append(f"{where}: pack.mcmeta: root object must contain a 'pack' object")
         return
+
+    if "description" not in pack:
+        errors.append(f"{where}: pack.mcmeta: pack.description is required")
+    elif not isinstance(pack["description"], (str, list, dict)):
+        errors.append(
+            f"{where}: pack.mcmeta: pack.description must be a string, "
+            f"array, or object (text component), got {pack['description']!r}")
 
     norms = {}
     for field, is_max in (("min_format", False), ("max_format", True)):
@@ -859,6 +1185,29 @@ def _check_sound_entry_scalars(where: str, name: str, event: str,
             f"{where}: {name}: sounds.json sound event {event!r}: "
             f"sound entry {entry!r}: 'stream' must be a boolean, "
             f"got {entry['stream']!r}")
+    if "attenuation_distance" in entry:
+        value = entry["attenuation_distance"]
+        if not _is_int(value):
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: 'attenuation_distance' must be "
+                f"an integer, got {value!r}")
+        elif value == 0:
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: 'attenuation_distance' cannot "
+                f"be 0, got {value!r}")
+        elif not -(2**31) <= value <= 2**31 - 1:
+            errors.append(
+                f"{where}: {name}: sounds.json sound event {event!r}: "
+                f"sound entry {entry!r}: 'attenuation_distance' {value!r} "
+                f"exceeds the signed 32-bit integer limit "
+                f"(expected {-(2**31)} to {2**31 - 1})")
+    if "preload" in entry and type(entry["preload"]) is not bool:
+        errors.append(
+            f"{where}: {name}: sounds.json sound event {event!r}: "
+            f"sound entry {entry!r}: 'preload' must be a boolean, "
+            f"got {entry['preload']!r}")
 
 
 def check_sounds(where: str, entries: dict) -> None:
@@ -886,12 +1235,17 @@ def check_sounds(where: str, entries: dict) -> None:
                 f"assets/<namespace>/sounds.json and ignores this file")
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(f"{where}: {name}: sounds.json root must be an object")
             continue
         for event, definition in parsed.items():
+            if SOUND_EVENT_KEY_RE.fullmatch(event) is None:
+                errors.append(
+                    f"{where}: {name}: sounds.json sound event {event!r} is "
+                    f"not a valid resource location (expected [namespace:]path "
+                    f"with namespace [a-z0-9_.-] and path [a-z0-9_./-])")
             if not isinstance(definition, dict):
                 errors.append(
                     f"{where}: {name}: sounds.json sound event {event!r} must be an object")
@@ -945,8 +1299,6 @@ def check_sounds(where: str, entries: dict) -> None:
                     ns, path = ref.split(":", 1)
                 else:
                     ns, path = "minecraft", ref
-                if path.lower().endswith(".ogg"):
-                    path = path[:-4]
                 expected = f"assets/{ns}/sounds/{path}.ogg"
                 if expected not in entries:
                     errors.append(
@@ -966,11 +1318,37 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
         if not name.lower().endswith(".png.mcmeta"):
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(f"{where}: {name}: texture mcmeta root must be an object")
             continue
+        # Orphan check (issue #71): the sibling .png must ship in the same
+        # pack. Reported here, after the parse/root guards above, so an
+        # unparseable mcmeta is not double-reported; the animation type
+        # checks below still run (dimension checks skip without a sibling).
+        sibling = name[:-len(".mcmeta")]
+        if sibling not in entries:
+            errors.append(
+                f"{where}: {name}: orphan .png.mcmeta — sibling PNG "
+                f"{sibling} is missing from the pack")
+        # Texture section (issue #109): blur/clamp are booleans in the
+        # client; wrong-typed values fail deserialization and the texture
+        # silently loses the behaviour. Checked independently of the
+        # animation branch below, which a texture-only file would skip.
+        # Unknown keys inside texture are out of scope (as for animation).
+        if "texture" in parsed:
+            texture = parsed["texture"]
+            if not isinstance(texture, dict):
+                errors.append(
+                    f"{where}: {name}: texture must be an object, "
+                    f"got {texture!r}")
+            else:
+                for field in ("blur", "clamp"):
+                    if field in texture and type(texture[field]) is not bool:
+                        errors.append(
+                            f"{where}: {name}: texture.{field} must be a "
+                            f"boolean, got {texture[field]!r}")
         if "animation" not in parsed:
             continue
         anim = parsed["animation"]
@@ -1009,8 +1387,8 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
         # width defaults to the image height if height is defined, or the
         # smaller dimension if it is not; height defaults to the image width
         # if width is defined, or the smaller dimension). Dimension-dependent
-        # checks are skipped when there is no usable sibling PNG.
-        sibling = name[:-len(".mcmeta")]
+        # checks are skipped when there is no usable sibling PNG (the orphan
+        # itself was already reported above).
         dims = png_dims(entries[sibling]) if sibling in entries else None
         frame_count = None
         if dims is not None and not dims_bad and dims[0] > 0 and dims[1] > 0:
@@ -1107,7 +1485,7 @@ def check_items(where: str, entries: dict) -> None:
         if not _is_definition_path(name, "items"):
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(
@@ -1181,7 +1559,7 @@ def check_equipment(where: str, entries: dict) -> None:
         if not _is_definition_path(name, "equipment"):
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(
@@ -1241,7 +1619,7 @@ def check_atlases(where: str, entries: dict) -> None:
         if not _is_definition_path(name, "atlases"):
             continue
         parsed = _parse_json(entries[name])
-        if parsed is None:
+        if parsed is _UNPARSEABLE:
             continue  # already reported by check_entry
         if not isinstance(parsed, dict):
             errors.append(
@@ -1306,6 +1684,101 @@ def check_atlases(where: str, entries: dict) -> None:
                         f"list, got {source.get('textures')!r}")
 
 
+def check_models(where: str, entries: dict) -> None:
+    """Model definitions (issue #110): type-shape only, per the Wiki
+    "Model" spec (https://minecraft.wiki/w/Model): the root is an
+    object; "parent", "credit" and "gui_light" are strings when
+    present; "ambientocclusion" is a boolean when present; "textures"
+    is an object of strings when present; "elements" is an array of
+    objects when present, each with "from"/"to" arrays of exactly 3
+    numbers when present and "faces" an object when present whose
+    values are objects with a string "texture" when present. An empty
+    {} root is a loadable empty model and passes. Display transforms,
+    overrides, element rotation objects, uv/tintindex and
+    parent/texture reference resolution are out of scope.
+
+    entries: name -> bytes for one pack (zip contents or loose tree).
+    """
+    for name in sorted(entries):
+        parts = name.split("/")
+        if not (len(parts) >= 4 and parts[0] == "assets" and parts[1]
+                and parts[2] == "models"
+                and parts[-1].lower().endswith(".json")
+                and parts[-1][:-5]):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: model root must be an object, "
+                f"got {parsed!r}")
+            continue
+        for field in ("parent", "credit", "gui_light"):
+            if field in parsed and not isinstance(parsed[field], str):
+                errors.append(
+                    f"{where}: {name}: model '{field}' must be a string, "
+                    f"got {parsed[field]!r}")
+        if "ambientocclusion" in parsed and type(parsed["ambientocclusion"]) is not bool:
+            errors.append(
+                f"{where}: {name}: model 'ambientocclusion' must be a "
+                f"boolean, got {parsed['ambientocclusion']!r}")
+        if "textures" in parsed:
+            textures = parsed["textures"]
+            if not isinstance(textures, dict):
+                errors.append(
+                    f"{where}: {name}: model 'textures' must be an "
+                    f"object of strings, got {textures!r}")
+            else:
+                for var, value in textures.items():
+                    if not isinstance(value, str):
+                        errors.append(
+                            f"{where}: {name}: model textures[{var!r}] "
+                            f"must be a string, got {value!r}")
+        if "elements" in parsed:
+            elements = parsed["elements"]
+            if not isinstance(elements, list):
+                errors.append(
+                    f"{where}: {name}: model 'elements' must be an array "
+                    f"of objects, got {elements!r}")
+            else:
+                for index, element in enumerate(elements):
+                    label = f"elements[{index}]"
+                    if not isinstance(element, dict):
+                        errors.append(
+                            f"{where}: {name}: model {label} must be an "
+                            f"object, got {element!r}")
+                        continue
+                    for field in ("from", "to"):
+                        if field in element:
+                            value = element[field]
+                            if (not isinstance(value, list)
+                                    or len(value) != 3
+                                    or any(not _is_number(v) for v in value)):
+                                errors.append(
+                                    f"{where}: {name}: model {label}: "
+                                    f"'{field}' must be an array of "
+                                    f"exactly 3 numbers, got {value!r}")
+                    if "faces" in element:
+                        faces = element["faces"]
+                        if not isinstance(faces, dict):
+                            errors.append(
+                                f"{where}: {name}: model {label}.faces "
+                                f"must be an object, got {faces!r}")
+                        else:
+                            for face_name, face in faces.items():
+                                face_label = f"{label}.faces[{face_name!r}]"
+                                if not isinstance(face, dict):
+                                    errors.append(
+                                        f"{where}: {name}: model {face_label} "
+                                        f"must be an object, got {face!r}")
+                                elif "texture" in face and not isinstance(face["texture"], str):
+                                    errors.append(
+                                        f"{where}: {name}: model {face_label}: "
+                                        f"'texture' must be a string, "
+                                        f"got {face['texture']!r}")
+
+
 def is_animated_mcmeta(name: str, data: bytes) -> bool:
     if not name.lower().endswith(".png.mcmeta"):
         return False
@@ -1319,13 +1792,10 @@ def is_animated_mcmeta(name: str, data: bytes) -> bool:
 def check_zip(path: str):
     try:
         zf = zipfile.ZipFile(path)
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, EOFError, OSError) as e:
         errors.append(f"{path}: not a zip ({e})")
         return 0, 0, 0, None
     with zf:
-        bad = zf.testzip()
-        if bad is not None:
-            errors.append(f"{path}: CRC mismatch in {bad}")
         infos = zf.infolist()
         for info in infos:
             # orig_filename is the name as stored in the archive; filename has OS
@@ -1336,6 +1806,17 @@ def check_zip(path: str):
                     f"{path}: {raw_name}: invalid zip entry name "
                     "(only a-z, 0-9, '/', '.', '_', '-' allowed)"
                 )
+                continue
+            # Charset alone lets through names no constructed lookup can match:
+            # a leading slash, an empty (//) segment, or a '.'/'..' segment (#48).
+            segments = raw_name.split("/")
+            if info.is_dir() and segments[-1] == "":
+                segments.pop()  # the single trailing slash of a directory entry
+            if any(seg in ("", ".", "..") for seg in segments):
+                errors.append(
+                    f"{path}: {raw_name}: invalid zip entry name "
+                    "(must not be absolute or contain empty, '.' or '..' segments)"
+                )
         names = [i for i in infos if not i.is_dir()]
         if "pack.mcmeta" not in {i.filename for i in names}:
             errors.append(f"{path}: no pack.mcmeta at the zip root")
@@ -1344,10 +1825,26 @@ def check_zip(path: str):
         pngs = []            # budget entries + (sha256, dims) for .png entries
         animated = set()
         for info in names:
-            data = zf.read(info)
+            budget_entries.append((info.filename, info.compress_size, info.file_size))
+            # STORED/DEFLATED are the only methods the Java client reads; any
+            # other method is a named error, never a read attempt.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                errors.append(
+                    f"{path}: {info.filename}: unsupported compression method "
+                    f"{info.compress_type} (only STORED and DEFLATED are supported)")
+                continue
+            # zf.read verifies CRC-32 and raises on corrupt/truncated data;
+            # report the entry and move on instead of aborting the run.
+            try:
+                data = zf.read(info)
+            except (zipfile.BadZipFile, NotImplementedError, zlib.error,
+                    EOFError, OSError, RuntimeError, ValueError,
+                    struct.error) as e:
+                errors.append(
+                    f"{path}: {info.filename}: corrupt or unreadable entry ({e})")
+                continue
             entries[info.filename] = data
             check_entry(path, info.filename, data)
-            budget_entries.append((info.filename, info.compress_size, info.file_size))
             if info.filename.lower().endswith(".png.mcmeta"):
                 if is_animated_mcmeta(info.filename, data):
                     animated.add(info.filename[: -len(".mcmeta")])
@@ -1361,6 +1858,7 @@ def check_zip(path: str):
         check_items(path, entries)
         check_equipment(path, entries)
         check_atlases(path, entries)
+        check_models(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
@@ -1411,6 +1909,17 @@ def print_size_budget(path: str, entries, pngs, animated) -> None:
 
 
 def main() -> int:
+    # Pack-controlled strings (zip entry names, sounds.json references)
+    # reach every report print raw; under a stdout encoding that cannot
+    # represent them (cp1252, or strict UTF-8 for lone surrogates) a plain
+    # print raises UnicodeEncodeError and truncates the rest of the report
+    # (issue #84). backslashreplace leaves representable text unchanged
+    # and escapes the rest (\u2588, \ud800) instead of crashing.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):
+            pass
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     zips = []
     loose = 0
@@ -1436,6 +1945,7 @@ def main() -> int:
     check_items("tree", loose_entries)
     check_equipment("tree", loose_entries)
     check_atlases("tree", loose_entries)
+    check_models("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")

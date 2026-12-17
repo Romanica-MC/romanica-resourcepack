@@ -9,7 +9,8 @@ accepts them. Each bad fixture violates one Vorbis header rule from #63
 and must exit 1 once the walker checks packets 2 and 3:
 
   - packet 2 is the comment header (0x03 + "vorbis", >= 7 bytes)
-  - packet 3 is the setup header (0x05 + "vorbis", >= 7 bytes)
+  - packet 3 is the setup header (0x05 + "vorbis", >= 7 bytes; issue
+    #89 later raises this floor to 8 bytes)
   - a stream that ends before packet 3 completes is truncated
 
 Scope is packet presence and the 7-byte type+magic prefixes only;
@@ -30,8 +31,13 @@ REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
 BOS = 0x02
+EOS = 0x04
 CONTINUED = 0x01
-VORBIS_ID = b"\x01vorbis" + b"\x00" * 23  # 30-byte id header
+# 30-byte id header with field-valid values (issue #70: version 0 at
+# offset 7, 2 channels at 11, 44100 Hz sample rate at 12, framing bit
+# set at 29; blocksize byte 0xb8 at 28).
+VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
+             + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
 VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
 VORBIS_SETUP = b"\x05vorbis" + b"\x00" * 10
 AUDIO = b"\xf3garbage-audio-packet"
@@ -93,7 +99,9 @@ def make_ogg_from_packets(packets):
     pages = []
     for i, packet in enumerate(packets):
         pages.append(make_ogg_page(
-            [packet], header_type=BOS if i == 0 else 0, seq=i))
+            [packet],
+            header_type=(BOS if i == 0 else 0)
+            | (EOS if i == len(packets) - 1 else 0), seq=i))
     return b"".join(pages)
 
 
@@ -144,7 +152,7 @@ class OggHeaderPacketsTest(unittest.TestCase):
     def test_valid_headers_on_one_page_passes(self):
         self.assertOggPasses(make_ogg_page(
             [VORBIS_ID, VORBIS_COMMENT, VORBIS_SETUP, AUDIO],
-            header_type=BOS, seq=0), "valid headers one page")
+            header_type=BOS | EOS, seq=0), "valid headers one page")
 
     def test_valid_comment_split_across_pages_passes(self):
         # A >255-byte comment packet whose first page ends on a 255
@@ -154,7 +162,7 @@ class OggHeaderPacketsTest(unittest.TestCase):
         page2 = make_ogg_page(long_comment[:255], header_type=0, seq=1,
                               segments=[255])
         page3 = make_ogg_page(long_comment[255:], header_type=CONTINUED, seq=2)
-        page4 = make_ogg_page([VORBIS_SETUP], header_type=0, seq=3)
+        page4 = make_ogg_page([VORBIS_SETUP], header_type=EOS, seq=3)
         self.assertOggPasses(page1 + page2 + page3 + page4,
                              "valid split comment")
 
@@ -166,7 +174,7 @@ class OggHeaderPacketsTest(unittest.TestCase):
         page2 = make_ogg_page([VORBIS_COMMENT], header_type=0, seq=1)
         page3 = make_ogg_page(long_setup[:255], header_type=0, seq=2,
                               segments=[255])
-        page4 = make_ogg_page(long_setup[255:], header_type=CONTINUED, seq=3)
+        page4 = make_ogg_page(long_setup[255:], header_type=CONTINUED | EOS, seq=3)
         self.assertOggPasses(page1 + page2 + page3 + page4,
                              "valid split setup")
 

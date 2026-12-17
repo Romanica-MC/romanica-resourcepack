@@ -32,8 +32,13 @@ REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
 BOS = 0x02
+EOS = 0x04
 CONTINUED = 0x01
-VORBIS_ID = b"\x01vorbis" + b"\x00" * 23  # 30-byte id header: 0x01 + "vorbis" + 23 bytes
+# 30-byte id header with field-valid values (issue #70: version 0 at
+# offset 7, 2 channels at 11, 44100 Hz sample rate at 12, framing bit
+# set at 29; blocksize byte 0xb8 at 28).
+VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
+             + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
 VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
 VORBIS_SETUP = b"\x05vorbis" + b"\x00" * 10
 
@@ -136,14 +141,14 @@ class OggStreamSemanticsTest(unittest.TestCase):
     def test_valid_single_page_passes(self):
         self.assertOggPasses(
             make_ogg_page([VORBIS_ID, VORBIS_COMMENT, VORBIS_SETUP],
-                          header_type=BOS, seq=0), "valid single")
+                          header_type=BOS | EOS, seq=0), "valid single")
 
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
             make_ogg_page(VORBIS_ID, header_type=BOS, seq=0),
             make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1),
             make_ogg_page(VORBIS_SETUP, header_type=0, seq=2),
-            make_ogg_page(b"audio packet", header_type=0, seq=3)),
+            make_ogg_page(b"audio packet", header_type=EOS, seq=3)),
             "valid multi")
 
     def test_valid_continued_packet_passes(self):
@@ -155,7 +160,7 @@ class OggStreamSemanticsTest(unittest.TestCase):
                           segments=[255]),
             make_ogg_page(b"rest of packet", header_type=CONTINUED, seq=1),
             make_ogg_page(VORBIS_COMMENT, header_type=0, seq=2),
-            make_ogg_page(VORBIS_SETUP, header_type=0, seq=3)),
+            make_ogg_page(VORBIS_SETUP, header_type=EOS, seq=3)),
             "valid continued")
 
     # --- issue #51 planted fixtures: structurally valid, semantically bad ---
