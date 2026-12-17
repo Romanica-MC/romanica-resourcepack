@@ -34,6 +34,7 @@ REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
 BOS = 0x02
+EOS = 0x04
 CONTINUED = 0x01
 # 30-byte id header with field-valid values (issue #70: version 0 at
 # offset 7, 2 channels at 11, 44100 Hz sample rate at 12, framing bit
@@ -106,7 +107,9 @@ def make_ogg_from_packets(packets):
     pages = []
     for i, packet in enumerate(packets):
         pages.append(make_ogg_page(
-            [packet], header_type=BOS if i == 0 else 0, seq=i))
+            [packet],
+            header_type=(BOS if i == 0 else 0)
+            | (EOS if i == len(packets) - 1 else 0), seq=i))
     return b"".join(pages)
 
 
@@ -158,7 +161,7 @@ class OggSetupHeaderMinimumTest(unittest.TestCase):
     def test_eight_byte_setup_on_same_page_passes(self):
         self.assertOggPasses(make_ogg_page(
             [VORBIS_ID, VORBIS_COMMENT, VORBIS_SETUP_MINIMUM, AUDIO],
-            header_type=BOS, seq=0), "8-byte setup same page")
+            header_type=BOS | EOS, seq=0), "8-byte setup same page")
 
     # --- issue #89 planted fixtures: 7-byte setup, rest valid ---
 

@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
 BOS = 0x02
+EOS = 0x04
 CONTINUED = 0x01
 
 
@@ -96,7 +97,9 @@ def make_ogg_from_packets(packets):
     pages = []
     for i, packet in enumerate(packets):
         pages.append(make_ogg_page(
-            [packet], header_type=BOS if i == 0 else 0, seq=i))
+            [packet],
+            header_type=(BOS if i == 0 else 0)
+            | (EOS if i == len(packets) - 1 else 0), seq=i))
     return b"".join(pages)
 
 
