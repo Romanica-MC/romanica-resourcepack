@@ -546,6 +546,7 @@ VORBIS_HEADER_PACKETS = (
 )
 OGG_FLAG_CONTINUED = 0x01
 OGG_FLAG_BOS = 0x02
+OGG_FLAG_EOS = 0x04
 
 
 def _ogg_structure_error(data: bytes):
@@ -578,7 +579,9 @@ def _ogg_structure_error(data: bytes):
     start at 0 and increment by one per page; the serial is constant for
     the stream; the continued-packet flag (0x01) on each page must agree
     with whether the previous page ended mid-packet (its last segment
-    being 255).
+    being 255). EOS (0x04, issue #104) marks only the last page: a page
+    carrying EOS with bytes following it, or a stream whose final page
+    lacks EOS, is an error (the stream is unterminated).
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
@@ -587,6 +590,8 @@ def _ogg_structure_error(data: bytes):
     first_serial = None
     expected_seq = 0
     prev_ended_mid_packet = False
+    last_page_pos = 0
+    last_page_had_eos = False
     header_packet = bytearray()
     header_packets_done = 0  # mandatory header packets completed so far (of 3)
     while pos < len(data):
@@ -633,6 +638,12 @@ def _ogg_structure_error(data: bytes):
             return (f"unexpected BOS (beginning-of-stream) flag on Ogg "
                     f"page {page} at offset {pos}: BOS marks only the "
                     f"first page")
+        is_eos = bool(header_type & OGG_FLAG_EOS)
+        if is_eos and page_end < len(data):
+            return (f"unexpected EOS (end-of-stream) flag on Ogg "
+                    f"page {page} at offset {pos}: EOS marks only the "
+                    f"last page of a logical stream, but "
+                    f"{len(data) - page_end} bytes follow")
         if seq != expected_seq:
             return (f"bad sequence number {seq} in Ogg page {page} at "
                     f"offset {pos} (expected {expected_seq}: sequence "
@@ -728,6 +739,8 @@ def _ogg_structure_error(data: bytes):
                                     f"offset 29 must have its LSB set)")
                     header_packets_done += 1
                     header_packet = bytearray()
+        last_page_pos = pos
+        last_page_had_eos = is_eos
         prev_ended_mid_packet = bool(segments) and segments[-1] == 255
         expected_seq = (expected_seq + 1) & 0xFFFFFFFF
         pos = page_end
@@ -754,6 +767,10 @@ def _ogg_structure_error(data: bytes):
                 f"{min_len}-byte header starting with packet type "
                 f"{type_byte} followed by 'vorbis'; a Vorbis stream begins "
                 f"with identification, comment and setup header packets)")
+    if not last_page_had_eos:
+        return (f"missing EOS (end-of-stream) flag on final Ogg "
+                f"page {page - 1} at offset {last_page_pos}: stream is "
+                f"unterminated (EOS, 0x04, must be set on the last page)")
     return None
 
 
