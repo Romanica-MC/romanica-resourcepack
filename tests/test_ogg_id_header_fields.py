@@ -60,7 +60,10 @@ def vorbis_id_header(version=0, channels=2, sample_rate=44100,
 
 
 VORBIS_ID = vorbis_id_header()
-VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
+# Minimal well-formed comment header (issue #82: vendor length 0,
+# comment count 0, framing byte 0x01).
+VORBIS_COMMENT = (b"\x03vorbis" + struct.pack("<I", 0)
+                  + struct.pack("<I", 0) + b"\x01")
 VORBIS_SETUP = b"\x05vorbis" + b"\x00" * 10
 AUDIO = b"\xf3garbage-audio-packet"
 
