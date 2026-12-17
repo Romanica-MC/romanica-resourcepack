@@ -22,10 +22,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     after PLTE when PLTE is present and before IDAT, hIST after PLTE and
     before IDAT), with spec payload shapes (issue #74: gAMA 4 bytes, sRGB
     1 byte with intent 0-3, cHRM 32 bytes, pHYs 9 bytes with unit 0/1,
-    tIME 7 bytes, bKGD length by color type, sBIT length by channel
-    count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated name plus a
-    zero compression byte); chunk ordering (issue #64): the IDAT chunks
-    must be consecutive, with no other chunk between them
+    tIME 7 bytes, bKGD length by color type with sample values
+    0..(2^bitdepth)-1 (color types 0/2/4/6) and a palette index
+    within the PLTE entries (color type 3, issue #115), sBIT length
+    by channel count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated
+    name plus a zero compression byte); chunk ordering (issue #64):
+    the IDAT chunks must be consecutive, with no other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -365,8 +367,12 @@ def _png_structure_error(data: bytes):
     Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
     1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
     9 bytes with unit specifier 0 or 1, tIME is 7 bytes, bKGD is
-    2 bytes for color type 0 / 1 for color type 3 / 6 for color types
-    2, 4 and 6, sBIT is one byte per channel of the color type, hIST
+    2 bytes for color types 0 and 4 / 1 for color type 3 / 6 for
+    color types 2 and 6, and (issue #115) its values are in range:
+    the 1 (gray) or 3 (red, green, blue) two-byte samples for color
+    types 0/2/4/6 lie in 0..(2^bitdepth)-1, and the color type 3
+    palette index is below the PLTE entry count when a PLTE is
+    present. sBIT is one byte per channel of the color type, hIST
     is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
     non-empty profile name followed by a compression-method byte
     that must be 0 (the profile data itself is not inflated).
@@ -491,11 +497,29 @@ def _png_structure_error(data: bytes):
                     # Legal only if no PLTE chunk appears later; the PLTE
                     # branch above rejects it if one does.
                     bkgd_before_plte = pos
-                expected = {0: 2, 3: 1}.get(ihdr_fields[3], 6)
+                expected = {0: 2, 4: 2, 3: 1}.get(ihdr_fields[3], 6)
                 if length != expected:
                     return (f"invalid bKGD chunk length {length} for "
                             f"color type {ihdr_fields[3]} (expected "
                             f"{expected} bytes)")
+                if ihdr_fields[3] == 3:
+                    # No PLTE yet: placement/missing PLTE is rejected
+                    # below, so only bound the index against a palette
+                    # that is already present (issue #115).
+                    if seen_plte and payload[0] >= plte_entries:
+                        return (f"invalid bKGD palette index {payload[0]} "
+                                f"for color type 3 (expected 0 to "
+                                f"{plte_entries - 1}, PLTE has "
+                                f"{plte_entries} entries)")
+                else:
+                    max_sample = (1 << ihdr_fields[2]) - 1
+                    for sample in struct.unpack(
+                            ">" + "H" * (length // 2), payload):
+                        if sample > max_sample:
+                            return (f"invalid bKGD sample value {sample} "
+                                    f"for color type {ihdr_fields[3]} "
+                                    f"(expected 0 to {max_sample} for "
+                                    f"bit depth {ihdr_fields[2]})")
             elif ctype == b"hIST":
                 if seen_idat:
                     return (f"hIST chunk must precede IDAT (hIST at offset "

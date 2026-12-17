@@ -10,7 +10,7 @@ in scripts/validate_packs.py currently skips wholesale:
   - cHRM is exactly 32 bytes
   - pHYs is exactly 9 bytes, unit specifier 0 or 1
   - tIME is exactly 7 bytes
-  - bKGD length depends on color type (2 for ct0, 1 for ct3, 6 for ct2/4/6)
+  - bKGD length depends on color type (2 for ct0/4, 1 for ct3, 6 for ct2/6)
   - sBIT length equals the channel count for the color type
   - hIST length is 2 bytes per PLTE entry
   - iCCP is a NUL-terminated profile name followed by a compression-method
@@ -122,13 +122,15 @@ class PngAncillaryPayloadsTest(unittest.TestCase):
                 f"pHYs unit {unit}")
 
     def test_valid_bkgd_lengths_pass(self):
-        # ct0: 2 bytes; ct3 (after PLTE): 1 byte; ct2/4/6: 6 bytes.
-        self.assertPngPasses(
-            make_png(0, before_idat=[(b"bKGD", b"\x00\x00")]), "bKGD ct0")
+        # ct0/4: 2 bytes; ct3 (after PLTE): 1 byte; ct2/6: 6 bytes.
+        for ct in (0, 4):
+            self.assertPngPasses(
+                make_png(ct, before_idat=[(b"bKGD", b"\x00\x00")]),
+                f"bKGD ct{ct}")
         self.assertPngPasses(
             make_png(3, before_idat=[(b"PLTE", PLTE_1), (b"bKGD", b"\x00")]),
             "bKGD ct3")
-        for ct in (2, 4, 6):
+        for ct in (2, 6):
             self.assertPngPasses(
                 make_png(ct, before_idat=[(b"bKGD", b"\x00" * 6)]),
                 f"bKGD ct{ct}")
@@ -194,8 +196,9 @@ class PngAncillaryPayloadsTest(unittest.TestCase):
 
     def test_bkgd_length_fails(self):
         bad = [(0, b"\x00"), (0, b"\x00" * 6),
+               (4, b"\x00"), (4, b"\x00" * 6),
                (3, b"\x00" * 2), (3, b"\x00" * 6)]
-        bad += [(ct, b"\x00" * n) for ct in (2, 4, 6) for n in (1, 2, 5)]
+        bad += [(ct, b"\x00" * n) for ct in (2, 6) for n in (1, 2, 5)]
         for ct, payload in bad:
             before = ([(b"PLTE", PLTE_1)] if ct == 3 else []) + \
                      [(b"bKGD", payload)]
