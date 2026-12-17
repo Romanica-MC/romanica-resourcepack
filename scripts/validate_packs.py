@@ -101,6 +101,18 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     and a missing time to frametime), and every frame index is in range with
     frame times positive ints, per the Wiki "Texture animation" spec.
     https://minecraft.wiki/w/Resource_pack#Texture_animation
+  - each model definition at assets/<namespace>/models/<path>.json is
+    type-shape sane (issue #110): the root is an object (an empty {}
+    root is a loadable empty model and passes); "parent", "credit" and
+    "gui_light" are strings when present; "ambientocclusion" is a
+    boolean when present; "textures" is an object of strings when
+    present; "elements" is an array of objects when present, each with
+    "from"/"to" arrays of exactly 3 numbers when present and "faces" an
+    object when present whose values are objects with a string
+    "texture" when present. Display transforms, overrides, element
+    rotation objects, uv/tintindex and parent/texture reference
+    resolution are out of scope, per the Wiki "Model" spec.
+    https://minecraft.wiki/w/Model
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
 the largest entries. The budget is report-only — it never affects the exit code
@@ -1328,6 +1340,101 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                     f"integer or an object with index/time, got {entry!r}")
 
 
+def check_models(where: str, entries: dict) -> None:
+    """Model definitions (issue #110): type-shape only, per the Wiki
+    "Model" spec (https://minecraft.wiki/w/Model): the root is an
+    object; "parent", "credit" and "gui_light" are strings when
+    present; "ambientocclusion" is a boolean when present; "textures"
+    is an object of strings when present; "elements" is an array of
+    objects when present, each with "from"/"to" arrays of exactly 3
+    numbers when present and "faces" an object when present whose
+    values are objects with a string "texture" when present. An empty
+    {} root is a loadable empty model and passes. Display transforms,
+    overrides, element rotation objects, uv/tintindex and
+    parent/texture reference resolution are out of scope.
+
+    entries: name -> bytes for one pack (zip contents or loose tree).
+    """
+    for name in sorted(entries):
+        parts = name.split("/")
+        if not (len(parts) >= 4 and parts[0] == "assets" and parts[1]
+                and parts[2] == "models"
+                and parts[-1].lower().endswith(".json")
+                and parts[-1][:-5]):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: model root must be an object, "
+                f"got {parsed!r}")
+            continue
+        for field in ("parent", "credit", "gui_light"):
+            if field in parsed and not isinstance(parsed[field], str):
+                errors.append(
+                    f"{where}: {name}: model '{field}' must be a string, "
+                    f"got {parsed[field]!r}")
+        if "ambientocclusion" in parsed and type(parsed["ambientocclusion"]) is not bool:
+            errors.append(
+                f"{where}: {name}: model 'ambientocclusion' must be a "
+                f"boolean, got {parsed['ambientocclusion']!r}")
+        if "textures" in parsed:
+            textures = parsed["textures"]
+            if not isinstance(textures, dict):
+                errors.append(
+                    f"{where}: {name}: model 'textures' must be an "
+                    f"object of strings, got {textures!r}")
+            else:
+                for var, value in textures.items():
+                    if not isinstance(value, str):
+                        errors.append(
+                            f"{where}: {name}: model textures[{var!r}] "
+                            f"must be a string, got {value!r}")
+        if "elements" in parsed:
+            elements = parsed["elements"]
+            if not isinstance(elements, list):
+                errors.append(
+                    f"{where}: {name}: model 'elements' must be an array "
+                    f"of objects, got {elements!r}")
+            else:
+                for index, element in enumerate(elements):
+                    label = f"elements[{index}]"
+                    if not isinstance(element, dict):
+                        errors.append(
+                            f"{where}: {name}: model {label} must be an "
+                            f"object, got {element!r}")
+                        continue
+                    for field in ("from", "to"):
+                        if field in element:
+                            value = element[field]
+                            if (not isinstance(value, list)
+                                    or len(value) != 3
+                                    or any(not _is_number(v) for v in value)):
+                                errors.append(
+                                    f"{where}: {name}: model {label}: "
+                                    f"'{field}' must be an array of "
+                                    f"exactly 3 numbers, got {value!r}")
+                    if "faces" in element:
+                        faces = element["faces"]
+                        if not isinstance(faces, dict):
+                            errors.append(
+                                f"{where}: {name}: model {label}.faces "
+                                f"must be an object, got {faces!r}")
+                        else:
+                            for face_name, face in faces.items():
+                                face_label = f"{label}.faces[{face_name!r}]"
+                                if not isinstance(face, dict):
+                                    errors.append(
+                                        f"{where}: {name}: model {face_label} "
+                                        f"must be an object, got {face!r}")
+                                elif "texture" in face and not isinstance(face["texture"], str):
+                                    errors.append(
+                                        f"{where}: {name}: model {face_label}: "
+                                        f"'texture' must be a string, "
+                                        f"got {face['texture']!r}")
+
+
 def is_animated_mcmeta(name: str, data: bytes) -> bool:
     if not name.lower().endswith(".png.mcmeta"):
         return False
@@ -1404,6 +1511,7 @@ def check_zip(path: str):
             check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
         check_sounds(path, entries)
         check_png_mcmeta(path, entries)
+        check_models(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
@@ -1487,6 +1595,7 @@ def main() -> int:
         check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
     check_sounds("tree", loose_entries)
     check_png_mcmeta("tree", loose_entries)
+    check_models("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")
