@@ -34,6 +34,7 @@ REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
 
 BOS = 0x02
+EOS = 0x04
 CONTINUED = 0x01
 
 
@@ -120,7 +121,9 @@ def make_ogg_from_packets(packets):
     pages = []
     for i, packet in enumerate(packets):
         pages.append(make_ogg_page(
-            [packet], header_type=BOS if i == 0 else 0, seq=i))
+            [packet],
+            header_type=(BOS if i == 0 else 0)
+            | (EOS if i == len(packets) - 1 else 0), seq=i))
     return b"".join(pages)
 
 
@@ -185,7 +188,7 @@ class OggIdHeaderFieldsTest(unittest.TestCase):
                               segments=[255])
         page2 = make_ogg_page(long_id[255:], header_type=CONTINUED, seq=1)
         page3 = make_ogg_page([VORBIS_COMMENT], header_type=0, seq=2)
-        page4 = make_ogg_page([VORBIS_SETUP], header_type=0, seq=3)
+        page4 = make_ogg_page([VORBIS_SETUP], header_type=EOS, seq=3)
         self.assertOggPasses(page1 + page2 + page3 + page4,
                              "valid split id packet")
 

@@ -146,7 +146,16 @@ VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
              + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
 
 # Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
+# Final page carries EOS (0x04, issue #104).
 OGG = make_ogg(
+    make_ogg_page(VORBIS_ID),
+    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=2))
+
+# Same stream without EOS on the final page: the structural tests that
+# append garbage after the final page use this so the structural error,
+# not the issue #104 EOS error, is the first failure.
+OGG_NO_EOS = make_ogg(
     make_ogg_page(VORBIS_ID),
     make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
     make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
@@ -926,7 +935,7 @@ class OggStructureTest(unittest.TestCase):
             make_ogg_page(VORBIS_ID),
             make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
             make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
-            make_ogg_page(b"audio packet", header_type=0, seq=3)))
+            make_ogg_page(b"audio packet", header_type=0x04, seq=3)))
 
     def test_valid_empty_body_page_passes(self):
         # Empty-body page is valid as a later page; the first page must
@@ -936,7 +945,7 @@ class OggStructureTest(unittest.TestCase):
             make_ogg_page(VORBIS_ID),
             make_ogg_page(b"", header_type=0, seq=1),
             make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
-            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=3)))
+            make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=3)))
 
     def test_signature_only_fails(self):
         self.assertOggFails(b"OggS", "truncated")
@@ -968,10 +977,10 @@ class OggStructureTest(unittest.TestCase):
         self.assertOggFails(bytes(data), "CRC")
 
     def test_second_page_missing_capture_fails(self):
-        self.assertOggFails(OGG + b"X" * 30, "OggS")
+        self.assertOggFails(OGG_NO_EOS + b"X" * 30, "OggS")
 
     def test_trailing_data_after_final_page_fails(self):
-        self.assertOggFails(OGG + b"junk", "truncated")
+        self.assertOggFails(OGG_NO_EOS + b"junk", "truncated")
 
     def test_loose_signature_only_ogg_fails(self):
         rc, out = run_validator_loose({
