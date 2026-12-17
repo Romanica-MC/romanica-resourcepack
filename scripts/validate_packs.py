@@ -132,7 +132,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     is semantically valid (issue #105): the root is an object with exactly
     one of "variants"/"multipart"; "variants" is an object whose values are
     variant objects or non-empty arrays of them, each requiring a string
-    "model" with numeric "x"/"y" and a boolean "uvlock" when present;
+    "model" with numeric "x"/"y"/"z" rotations that are multiples of
+    90 and a boolean "uvlock" when present (angle-range normalization
+    such as 360 or -90 is out of scope);
     "multipart" is an array of objects each requiring "apply" in that same
     variant shape, with "when" required only to be an object when present
     (condition semantics and model-reference resolution are out of scope),
@@ -1852,11 +1854,17 @@ def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
         errors.append(
             f"{where}: {name}: blockstate {label}: 'model' must be a "
             f"string, got {value['model']!r}")
-    for field in ("x", "y"):
-        if field in value and not _is_number(value[field]):
+    for field in ("x", "y", "z"):
+        if field not in value:
+            continue
+        if not _is_number(value[field]):
             errors.append(
                 f"{where}: {name}: blockstate {label}: '{field}' must be "
                 f"a number, got {value[field]!r}")
+        elif value[field] % 90 != 0:
+            errors.append(
+                f"{where}: {name}: blockstate {label}: '{field}' must be "
+                f"a multiple of 90, got {value[field]!r}")
     if "uvlock" in value and type(value["uvlock"]) is not bool:
         errors.append(
             f"{where}: {name}: blockstate {label}: 'uvlock' must be a "
@@ -1891,8 +1899,9 @@ def check_blockstates(where: str, entries: dict) -> None:
     (https://minecraft.wiki/w/Blockstates_definition): the root is an
     object with exactly one of "variants"/"multipart"; "variants" is an
     object whose values are variant objects or non-empty arrays of them,
-    each requiring a string "model" with numeric "x"/"y" and a boolean
-    "uvlock" when present; "multipart" is an array of objects each
+    each requiring a string "model" with numeric "x"/"y"/"z" rotations
+    that are multiples of 90 and a boolean "uvlock" when present;
+    "multipart" is an array of objects each
     requiring "apply" in that same variant shape (the wiki allows "apply"
     to be one model object or an array of them), with "when" required
     only to be an object when present. Condition semantics inside "when"
