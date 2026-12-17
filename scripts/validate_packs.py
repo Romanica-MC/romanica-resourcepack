@@ -725,6 +725,32 @@ OGG_FLAG_BOS = 0x02
 OGG_FLAG_EOS = 0x04
 
 
+def _ogg_incomplete_header_error(header_packets_done, header_packet):
+    """None if the current logical stream has all three Vorbis headers,
+    else the truncation reason (shared by stream end and chained links)."""
+    if header_packets_done >= len(VORBIS_HEADER_PACKETS):
+        return None
+    if header_packets_done == 0:
+        return (f"first packet is shorter than the {VORBIS_ID_HEADER_LEN}-byte "
+                f"Vorbis identification header (incomplete first packet of "
+                f"{len(header_packet)} bytes at end of stream)")
+    _, min_len, ordinal, name, type_byte = (
+        VORBIS_HEADER_PACKETS[header_packets_done])
+    if header_packet:
+        return (f"truncated Vorbis stream: incomplete {ordinal} packet "
+                f"(Vorbis {name} of {len(header_packet)} bytes at end "
+                f"of stream, expected at least the {min_len}-byte header "
+                f"starting with packet type {type_byte} followed by "
+                f"'vorbis'; a Vorbis stream begins with identification, "
+                f"comment and setup header packets)")
+    return (f"truncated Vorbis stream: ended after "
+            f"{header_packets_done} complete packet(s), missing "
+            f"{ordinal} packet (Vorbis {name}, expected at least the "
+            f"{min_len}-byte header starting with packet type "
+            f"{type_byte} followed by 'vorbis'; a Vorbis stream begins "
+            f"with identification, comment and setup header packets)")
+
+
 def _ogg_structure_error(data: bytes):
     """None if data is a well-formed Ogg/Vorbis stream, else a short reason.
 
@@ -759,19 +785,27 @@ def _ogg_structure_error(data: bytes):
     and framing-bit only: trailing bytes after the framing byte are
     tolerated (shipped blaze files carry them) and the framing byte
     need not equal 0x01. BOS (0x02)
-    marks only the first page; sequence numbers
+    marks only the first page of each logical stream; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
-    the stream; the continued-packet flag (0x01) on each page must agree
-    with whether the previous page ended mid-packet (its last segment
-    being 255). EOS (0x04, issue #104) marks only the last page: a page
-    carrying EOS with bytes following it, or a stream whose final page
-    lacks EOS, is an error (the stream is unterminated).
+    a logical stream; the continued-packet flag (0x01) on each page must
+    agree with whether the previous page ended mid-packet (its last
+    segment being 255). EOS (0x04, issue #104) marks only the last page
+    of a logical stream: a stream whose final page lacks EOS is an error
+    (the stream is unterminated), and a page after EOS must be the BOS
+    of a chained link.
+
+    Chaining (issue #96, Vorbis I section 1.3.2): a BOS page immediately
+    after an EOS-terminated link starts a new logical stream. Each link
+    restarts the serial, sequence-at-0, continued-packet and three
+    header-packet checks. A BOS with no preceding EOS, a non-BOS page
+    after EOS, and a link ending before its third header packet are
+    errors.
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
     pos = 0
     page = 0
-    first_serial = None
+    link_serial = None
     expected_seq = 0
     prev_ended_mid_packet = False
     last_page_pos = 0
@@ -815,29 +849,43 @@ def _ogg_structure_error(data: bytes):
         serial, seq = struct.unpack_from("<II", data, pos + 14)
         segments = data[pos + OGG_PAGE_HEADER_LEN:header_end]
         is_bos = bool(header_type & OGG_FLAG_BOS)
-        if page == 0 and not is_bos:
-            return (f"missing BOS (beginning-of-stream) flag on first Ogg "
-                    f"page at offset {pos} (Ogg page {page})")
-        if page > 0 and is_bos:
-            return (f"unexpected BOS (beginning-of-stream) flag on Ogg "
-                    f"page {page} at offset {pos}: BOS marks only the "
-                    f"first page")
+        if page == 0:
+            if not is_bos:
+                return (f"missing BOS (beginning-of-stream) flag on first Ogg "
+                        f"page at offset {pos} (Ogg page {page})")
+        elif is_bos:
+            if not last_page_had_eos:
+                return (f"unexpected BOS (beginning-of-stream) flag on Ogg "
+                        f"page {page} at offset {pos}: BOS marks only the "
+                        f"first page of a logical stream (a chained link "
+                        f"may start only after the previous link's EOS)")
+            problem = _ogg_incomplete_header_error(
+                header_packets_done, header_packet)
+            if problem is not None:
+                return problem
+        elif last_page_had_eos:
+            return (f"unexpected Ogg page {page} at offset {pos} after EOS "
+                    f"(end-of-stream): a chained logical stream must begin "
+                    f"with a BOS page")
+        if is_bos:
+            # First page of a logical stream; each chained link restarts
+            # serial, sequence, continuation and header-packet state.
+            link_serial = serial
+            expected_seq = 0
+            prev_ended_mid_packet = False
+            header_packet = bytearray()
+            header_packets_done = 0
         is_eos = bool(header_type & OGG_FLAG_EOS)
-        if is_eos and page_end < len(data):
-            return (f"unexpected EOS (end-of-stream) flag on Ogg "
-                    f"page {page} at offset {pos}: EOS marks only the "
-                    f"last page of a logical stream, but "
-                    f"{len(data) - page_end} bytes follow")
         if seq != expected_seq:
             return (f"bad sequence number {seq} in Ogg page {page} at "
                     f"offset {pos} (expected {expected_seq}: sequence "
-                    f"numbers start at 0 and increment by one per page)")
-        if first_serial is None:
-            first_serial = serial
-        elif serial != first_serial:
+                    f"numbers start at 0 and increment by one per page "
+                    f"of a logical stream)")
+        if serial != link_serial:
             return (f"serial number changed in Ogg page {page} at offset "
-                    f"{pos} (serial {serial}, expected {first_serial} from "
-                    f"the first page: serial is constant per logical stream)")
+                    f"{pos} (serial {serial}, expected {link_serial} from "
+                    f"the start of the logical stream: serial is constant "
+                    f"per logical stream)")
         is_continued = bool(header_type & OGG_FLAG_CONTINUED)
         if is_continued != prev_ended_mid_packet:
             return (f"continued-packet flag mismatch (continuation flag) "
@@ -1002,26 +1050,9 @@ def _ogg_structure_error(data: bytes):
         page += 1
     if page == 0:
         return "not an Ogg file (missing OggS header)"
-    if header_packets_done == 0:
-        return (f"first packet is shorter than the {VORBIS_ID_HEADER_LEN}-byte "
-                f"Vorbis identification header (incomplete first packet of "
-                f"{len(header_packet)} bytes at end of stream)")
-    if header_packets_done < len(VORBIS_HEADER_PACKETS):
-        _, min_len, ordinal, name, type_byte = (
-            VORBIS_HEADER_PACKETS[header_packets_done])
-        if header_packet:
-            return (f"truncated Vorbis stream: incomplete {ordinal} packet "
-                    f"(Vorbis {name} of {len(header_packet)} bytes at end "
-                    f"of stream, expected at least the {min_len}-byte header "
-                    f"starting with packet type {type_byte} followed by "
-                    f"'vorbis'; a Vorbis stream begins with identification, "
-                    f"comment and setup header packets)")
-        return (f"truncated Vorbis stream: ended after "
-                f"{header_packets_done} complete packet(s), missing "
-                f"{ordinal} packet (Vorbis {name}, expected at least the "
-                f"{min_len}-byte header starting with packet type "
-                f"{type_byte} followed by 'vorbis'; a Vorbis stream begins "
-                f"with identification, comment and setup header packets)")
+    problem = _ogg_incomplete_header_error(header_packets_done, header_packet)
+    if problem is not None:
+        return problem
     if not last_page_had_eos:
         return (f"missing EOS (end-of-stream) flag on final Ogg "
                 f"page {page - 1} at offset {last_page_pos}: stream is "
