@@ -1,8 +1,0 @@
-.........................
-----------------------------------------------------------------------
-Ran 25 tests in 10.489s
-
-OK
-    891,243 compressed bytes assets/minecraft/textures/gui/container/creative_inventory/tab_items.png
-loose json/mcmeta/png/ogg files checked: 0
-1 zip(s), 0 error(s), 0 warning(s)
