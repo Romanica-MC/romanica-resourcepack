@@ -123,8 +123,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     "texture" (with optional "dyeable"/"use_player_texture" scalars);
     atlas roots carry a "sources" list of typed source objects
     (minecraft: prefix optional) with per-type required fields for
-    directory/single/paletted_permutations. Unknown extra fields and
-    unknown equipment layer keys are client-ignored and accepted.
+    directory/single/paletted_permutations (whose "permutations" values
+    and "textures" elements must be strings, issue #123). Unknown extra
+    fields and unknown equipment layer keys are client-ignored and
+    accepted.
     https://minecraft.wiki/w/Items_model_definition
     https://minecraft.wiki/w/Equipment
     https://minecraft.wiki/w/Atlas
@@ -1831,11 +1833,27 @@ def check_atlases(where: str, entries: dict) -> None:
                         f"{where}: {name}: atlas definition {at} "
                         f"paletted_permutations: 'permutations' must be an "
                         f"object, got {source.get('permutations')!r}")
+                else:
+                    for key, value in source["permutations"].items():
+                        if not isinstance(value, str):
+                            errors.append(
+                                f"{where}: {name}: atlas definition {at} "
+                                f"paletted_permutations: 'permutations'"
+                                f"[{key!r}] must be a string, "
+                                f"got {value!r}")
                 if not isinstance(source.get("textures"), list):
                     errors.append(
                         f"{where}: {name}: atlas definition {at} "
                         f"paletted_permutations: 'textures' must be a "
                         f"list, got {source.get('textures')!r}")
+                else:
+                    for tpos, texture in enumerate(source["textures"]):
+                        if not isinstance(texture, str):
+                            errors.append(
+                                f"{where}: {name}: atlas definition {at} "
+                                f"paletted_permutations: 'textures'"
+                                f"[{tpos}] must be a string, "
+                                f"got {texture!r}")
 
 
 def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
