@@ -150,11 +150,16 @@ def make_ogg(*pages):
 VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
              + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
 
+# Minimal well-formed comment header (issue #82: vendor length 0,
+# comment count 0, framing byte 0x01).
+VORBIS_COMMENT = (b"\x03vorbis" + struct.pack("<I", 0)
+                  + struct.pack("<I", 0) + b"\x01")
+
 # Minimal valid Vorbis stream: id + comment + setup header packets (issue #63).
 # Final page carries EOS (0x04, issue #104).
 OGG = make_ogg(
     make_ogg_page(VORBIS_ID),
-    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1),
     make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=2))
 
 # Same stream without EOS on the final page: the structural tests that
@@ -162,7 +167,7 @@ OGG = make_ogg(
 # not the issue #104 EOS error, is the first failure.
 OGG_NO_EOS = make_ogg(
     make_ogg_page(VORBIS_ID),
-    make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+    make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1),
     make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2))
 
 
@@ -938,7 +943,7 @@ class OggStructureTest(unittest.TestCase):
     def test_valid_multi_page_passes(self):
         self.assertOggPasses(make_ogg(
             make_ogg_page(VORBIS_ID),
-            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1),
             make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0, seq=2),
             make_ogg_page(b"audio packet", header_type=0x04, seq=3)))
 
@@ -949,7 +954,7 @@ class OggStructureTest(unittest.TestCase):
         self.assertOggPasses(make_ogg(
             make_ogg_page(VORBIS_ID),
             make_ogg_page(b"", header_type=0, seq=1),
-            make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=2),
+            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=2),
             make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=3)))
 
     def test_signature_only_fails(self):

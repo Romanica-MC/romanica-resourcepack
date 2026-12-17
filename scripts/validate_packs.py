@@ -22,12 +22,15 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     after PLTE when PLTE is present and before IDAT, hIST after PLTE and
     before IDAT), with spec payload shapes (issue #74: gAMA 4 bytes, sRGB
     1 byte with intent 0-3, cHRM 32 bytes, pHYs 9 bytes with unit 0/1,
-    tIME 7 bytes, bKGD length by color type with sample values
+    tIME 7 bytes with month 1-12, day 1-31, hour 0-23, minute 0-59 and
+    second 0-60 (issue #111; year and calendar validity out of scope),
+    bKGD length by color type with sample values
     0..(2^bitdepth)-1 (color types 0/2/4/6) and a palette index
     within the PLTE entries (color type 3, issue #115), sBIT length
     by channel count, hIST 2 bytes per PLTE entry, iCCP NUL-terminated
-    name plus a zero compression byte); chunk ordering (issue #64):
-    the IDAT chunks must be consecutive, with no other chunk between them
+    name plus a zero compression byte and a profile that inflates as
+    zlib); chunk ordering (issue #64): the IDAT chunks must be
+    consecutive, with no other chunk between them
   - each .ogg is structurally well-formed: a page walk (OggS capture pattern
     per page, version byte 0, segment-table lengths within the data, per-page
     CRC-32 with the Ogg polynomial 0x04c11db7, no truncation or trailing data)
@@ -42,7 +45,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     is 0, channels at offset 11 and sample rate uint32 LE at offset 12 are
     at least 1, blocksize byte at offset 28 has both exponents in 6..13
     with blocksize_0 <= blocksize_1 per issue #99, framing bit at offset
-    29 has its LSB set); BOS only on the
+    29 has its LSB set); the comment
+    header's length-prefixed fields are in bounds and its framing byte
+    has its LSB set (issue #82: vendor and per-comment lengths and the
+    comment count must fit the packet, the framing byte must be present
+    with its low bit set; trailing bytes after the framing byte are
+    tolerated, as libvorbis accepts them); BOS only on the
     first page,
     sequence numbers starting at 0 and incrementing by one, a constant serial
     per stream, and the continued-packet flag agreeing with whether the
@@ -105,6 +113,16 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     and a missing time to frametime), and every frame index is in range with
     frame times positive ints, per the Wiki "Texture animation" spec.
     https://minecraft.wiki/w/Resource_pack#Texture_animation
+  - each blockstates definition at assets/<namespace>/blockstates/<name>.json
+    is semantically valid (issue #105): the root is an object with exactly
+    one of "variants"/"multipart"; "variants" is an object whose values are
+    variant objects or non-empty arrays of them, each requiring a string
+    "model" with numeric "x"/"y" and a boolean "uvlock" when present;
+    "multipart" is an array of objects each requiring "apply" in that same
+    variant shape, with "when" required only to be an object when present
+    (condition semantics and model-reference resolution are out of scope),
+    per the Wiki "Blockstates definition" spec.
+    https://minecraft.wiki/w/Blockstates_definition
   - each model definition at assets/<namespace>/models/<path>.json is
     type-shape sane (issue #110): the root is an object (an empty {}
     root is a loadable empty model and passes); "parent", "credit" and
@@ -366,7 +384,9 @@ def _png_structure_error(data: bytes):
 
     Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
     1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
-    9 bytes with unit specifier 0 or 1, tIME is 7 bytes, bKGD is
+    9 bytes with unit specifier 0 or 1, tIME is 7 bytes with month
+    1-12, day 1-31, hour 0-23, minute 0-59 and second 0-60 (issue
+    #111; year and calendar validity out of scope), bKGD is
     2 bytes for color types 0 and 4 / 1 for color type 3 / 6 for
     color types 2 and 6, and (issue #115) its values are in range:
     the 1 (gray) or 3 (red, green, blue) two-byte samples for color
@@ -375,7 +395,8 @@ def _png_structure_error(data: bytes):
     present. sBIT is one byte per channel of the color type, hIST
     is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
     non-empty profile name followed by a compression-method byte
-    that must be 0 (the profile data itself is not inflated).
+    that must be 0 and profile data that inflates as a zlib stream
+    (issue #114; deeper ICC semantics are out of scope).
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
@@ -557,6 +578,26 @@ def _png_structure_error(data: bytes):
                 if length != 7:
                     return (f"invalid tIME chunk length {length} "
                             f"(expected 7)")
+                # Year is not range-checked, and calendar validity
+                # (e.g. Feb 30) is out of scope; the PNG spec ranges
+                # for the other fields (issue #111) are not.
+                _year, month, day, hour, minute, second = (
+                    struct.unpack(">HBBBBB", payload))
+                if not 1 <= month <= 12:
+                    return (f"invalid tIME month {month} "
+                            f"(expected 1 to 12)")
+                if not 1 <= day <= 31:
+                    return (f"invalid tIME day {day} "
+                            f"(expected 1 to 31)")
+                if hour > 23:
+                    return (f"invalid tIME hour {hour} "
+                            f"(expected 0 to 23)")
+                if minute > 59:
+                    return (f"invalid tIME minute {minute} "
+                            f"(expected 0 to 59)")
+                if second > 60:
+                    return (f"invalid tIME second {second} "
+                            f"(expected 0 to 60)")
             elif ctype == b"sBIT":
                 expected = PNG_CHANNELS[ihdr_fields[3]]
                 if length != expected:
@@ -577,6 +618,15 @@ def _png_structure_error(data: bytes):
                 if payload[nul + 1] != 0:
                     return (f"invalid iCCP compression method "
                             f"{payload[nul + 1]} (expected 0)")
+                inflater = zlib.decompressobj()
+                try:
+                    inflater.decompress(payload[nul + 2:])
+                except zlib.error as e:
+                    return (f"invalid iCCP profile data is not a valid "
+                            f"zlib stream ({e})")
+                if not inflater.eof or inflater.unused_data:
+                    return ("invalid iCCP profile data is not a valid "
+                            "zlib stream")
             seen_singletons.add(ctype)
         elif ctype == b"IDAT":
             if idat_gap is not None:
@@ -640,8 +690,9 @@ VORBIS_SETUP_HEADER_LEN = 8  # packet type (1) + "vorbis" (6) + codebook count (
 # The three mandatory Vorbis header packets, in order: (prefix, minimum
 # length, ordinal, name, packet-type byte as shown in error messages).
 # Only the type+magic prefix is checked (plus, for setup, that the byte
-# at offset 7 exists); the comment/setup header bodies need a Vorbis
-# decoder to parse and are out of scope (issues #63, #89).
+# at offset 7 exists); the setup header body needs a Vorbis decoder to
+# parse and is out of scope (issues #63, #89). The comment header's
+# length fields and framing bit are checked in bounds only (issue #82).
 VORBIS_HEADER_PACKETS = (
     (VORBIS_ID_HEADER_PREFIX, VORBIS_ID_HEADER_LEN, "first",
      "identification header", "0x01"),
@@ -680,7 +731,15 @@ def _ogg_structure_error(data: bytes):
     (offset 28) must have both exponents in 6..13 with blocksize_0's
     exponent not exceeding blocksize_1's (issue #99), and the framing
     bit (offset 29) must have its LSB set; any length past 30 bytes is
-    deliberately not checked. BOS (0x02)
+    deliberately not checked. The comment
+    header's internals are checked on the reassembled packet (issue
+    #82): the uint32LE vendor length at offset 7, the uint32LE
+    user-comment count after the vendor bytes, and each comment's
+    uint32LE length must stay within the packet, and the framing byte
+    after the last comment must be present with its LSB set. Bounds
+    and framing-bit only: trailing bytes after the framing byte are
+    tolerated (shipped blaze files carry them) and the framing byte
+    need not equal 0x01. BOS (0x02)
     marks only the first page; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
     the stream; the continued-packet flag (0x01) on each page must agree
@@ -843,6 +902,77 @@ def _ogg_structure_error(data: bytes):
                                     f"(framing byte "
                                     f"0x{header_packet[29]:02x} at "
                                     f"offset 29 must have its LSB set)")
+                    elif header_packets_done == 1:
+                        # Comment-header internals (issue #82), checked
+                        # on the reassembled packet: length-prefixed
+                        # fields in bounds, framing byte present with
+                        # its LSB set. Trailing bytes after the framing
+                        # byte are tolerated (libvorbis accepts them).
+                        packet_len = len(header_packet)
+                        if packet_len < 11:
+                            return (f"invalid Vorbis comment header "
+                                    f"vendor length missing in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(packet is {packet_len} bytes, "
+                                    f"vendor length at offset 7 needs "
+                                    f"4 bytes)")
+                        vendor_len, = struct.unpack_from(
+                            "<I", header_packet, 7)
+                        if vendor_len > packet_len - 11:
+                            return (f"invalid Vorbis comment header "
+                                    f"vendor length {vendor_len} in "
+                                    f"Ogg page {page} at offset {pos} "
+                                    f"(vendor length at offset 7 "
+                                    f"overruns the {packet_len}-byte "
+                                    f"packet)")
+                        cursor = 11 + vendor_len
+                        if packet_len - cursor < 4:
+                            return (f"invalid Vorbis comment header "
+                                    f"comment count missing in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(comment count at offset "
+                                    f"{cursor} needs 4 bytes in the "
+                                    f"{packet_len}-byte packet)")
+                        comment_count, = struct.unpack_from(
+                            "<I", header_packet, cursor)
+                        cursor += 4
+                        for index in range(comment_count):
+                            if packet_len - cursor < 4:
+                                return (f"invalid Vorbis comment "
+                                        f"header comment {index} "
+                                        f"length missing in Ogg page "
+                                        f"{page} at offset {pos} "
+                                        f"(comment count "
+                                        f"{comment_count} exceeds the "
+                                        f"comments present in the "
+                                        f"{packet_len}-byte packet)")
+                            comment_len, = struct.unpack_from(
+                                "<I", header_packet, cursor)
+                            cursor += 4
+                            if comment_len > packet_len - cursor:
+                                return (f"invalid Vorbis comment "
+                                        f"header comment {index} "
+                                        f"length {comment_len} in Ogg "
+                                        f"page {page} at offset {pos} "
+                                        f"(comment length overruns "
+                                        f"the {packet_len}-byte "
+                                        f"packet)")
+                            cursor += comment_len
+                        if cursor >= packet_len:
+                            return (f"invalid Vorbis comment header "
+                                    f"framing byte missing in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(packet ends at offset "
+                                    f"{packet_len} before the framing "
+                                    f"byte)")
+                        if not (header_packet[cursor] & 0x01):
+                            return (f"invalid Vorbis comment header "
+                                    f"framing bit clear in Ogg page "
+                                    f"{page} at offset {pos} "
+                                    f"(framing byte "
+                                    f"0x{header_packet[cursor]:02x} "
+                                    f"at offset {cursor} must have "
+                                    f"its LSB set)")
                     header_packets_done += 1
                     header_packet = bytearray()
         last_page_pos = pos
@@ -1468,6 +1598,125 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                     f"integer or an object with index/time, got {entry!r}")
 
 
+def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
+    if not isinstance(value, dict):
+        errors.append(
+            f"{where}: {name}: blockstate {label} must be an object, "
+            f"got {value!r}")
+        return
+    if "model" not in value:
+        errors.append(
+            f"{where}: {name}: blockstate {label}: 'model' is required "
+            f"and must be a string")
+    elif not isinstance(value["model"], str) or not value["model"]:
+        errors.append(
+            f"{where}: {name}: blockstate {label}: 'model' must be a "
+            f"string, got {value['model']!r}")
+    for field in ("x", "y"):
+        if field in value and not _is_number(value[field]):
+            errors.append(
+                f"{where}: {name}: blockstate {label}: '{field}' must be "
+                f"a number, got {value[field]!r}")
+    if "uvlock" in value and type(value["uvlock"]) is not bool:
+        errors.append(
+            f"{where}: {name}: blockstate {label}: 'uvlock' must be a "
+            f"boolean, got {value['uvlock']!r}")
+
+
+def _check_blockstate_variant_value(where: str, name: str, label: str,
+                                    value) -> None:
+    """One variant: a variant object, or a non-empty array of them."""
+    if isinstance(value, dict):
+        _check_blockstate_variant(where, name, label, value)
+    elif isinstance(value, list):
+        if not value:
+            errors.append(
+                f"{where}: {name}: blockstate {label} must be a non-empty "
+                f"array of variant objects, got {value!r}")
+            return
+        for index, entry in enumerate(value):
+            _check_blockstate_variant(
+                where, name, f"{label}[{index}]", entry)
+    else:
+        errors.append(
+            f"{where}: {name}: blockstate {label} must be an object or a "
+            f"non-empty array of variant objects, got {value!r}")
+
+
+def check_blockstates(where: str, entries: dict) -> None:
+    """Blockstates definitions (issue #105): exactly one of variants/multipart.
+
+    entries: name -> bytes for one pack (zip contents or loose tree).
+    Per the Wiki "Blockstates definition" spec
+    (https://minecraft.wiki/w/Blockstates_definition): the root is an
+    object with exactly one of "variants"/"multipart"; "variants" is an
+    object whose values are variant objects or non-empty arrays of them,
+    each requiring a string "model" with numeric "x"/"y" and a boolean
+    "uvlock" when present; "multipart" is an array of objects each
+    requiring "apply" in that same variant shape (the wiki allows "apply"
+    to be one model object or an array of them), with "when" required
+    only to be an object when present. Condition semantics inside "when"
+    and model-reference resolution (models/ files) are out of scope.
+    """
+    for name in sorted(entries):
+        parts = name.split("/")
+        if not (len(parts) == 4 and parts[0] == "assets" and parts[1]
+                and parts[2] == "blockstates"
+                and parts[3].lower().endswith(".json") and parts[3][:-5]):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: blockstate root must be an object, "
+                f"got {parsed!r}")
+            continue
+        has_variants = "variants" in parsed
+        has_multipart = "multipart" in parsed
+        if has_variants == has_multipart:
+            errors.append(
+                f"{where}: {name}: blockstate root must contain exactly "
+                f"one of 'variants' or 'multipart', got keys "
+                f"{sorted(parsed)!r}")
+            continue
+        if has_variants:
+            variants = parsed["variants"]
+            if not isinstance(variants, dict):
+                errors.append(
+                    f"{where}: {name}: blockstate 'variants' must be an "
+                    f"object, got {variants!r}")
+                continue
+            for variant, value in variants.items():
+                _check_blockstate_variant_value(
+                    where, name, f"variant {variant!r}", value)
+        else:
+            multipart = parsed["multipart"]
+            if not isinstance(multipart, list):
+                errors.append(
+                    f"{where}: {name}: blockstate 'multipart' must be an "
+                    f"array, got {multipart!r}")
+                continue
+            for index, case in enumerate(multipart):
+                label = f"multipart[{index}]"
+                if not isinstance(case, dict):
+                    errors.append(
+                        f"{where}: {name}: blockstate {label} must be an "
+                        f"object, got {case!r}")
+                    continue
+                if "when" in case and not isinstance(case["when"], dict):
+                    errors.append(
+                        f"{where}: {name}: blockstate {label}: 'when' "
+                        f"must be an object, got {case['when']!r}")
+                if "apply" not in case:
+                    errors.append(
+                        f"{where}: {name}: blockstate {label}: 'apply' "
+                        f"is required")
+                else:
+                    _check_blockstate_variant_value(
+                        where, name, f"{label}.apply", case["apply"])
+
+
 def check_models(where: str, entries: dict) -> None:
     """Model definitions (issue #110): type-shape only, per the Wiki
     "Model" spec (https://minecraft.wiki/w/Model): the root is an
@@ -1640,6 +1889,7 @@ def check_zip(path: str):
         check_sounds(path, entries)
         check_png_mcmeta(path, entries)
         check_models(path, entries)
+        check_blockstates(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
@@ -1724,6 +1974,7 @@ def main() -> int:
     check_sounds("tree", loose_entries)
     check_png_mcmeta("tree", loose_entries)
     check_models("tree", loose_entries)
+    check_blockstates("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")

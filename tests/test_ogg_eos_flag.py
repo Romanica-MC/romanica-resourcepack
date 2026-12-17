@@ -30,7 +30,10 @@ EOS = 0x04
 # 30-byte id header with field-valid values (issue #70/#99).
 VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
              + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
-VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
+# Minimal well-formed comment header (issue #82: vendor length 0,
+# comment count 0, framing byte 0x01).
+VORBIS_COMMENT = (b"\x03vorbis" + struct.pack("<I", 0)
+                  + struct.pack("<I", 0) + b"\x01")
 VORBIS_SETUP = b"\x05vorbis" + b"\x00" * 10
 
 

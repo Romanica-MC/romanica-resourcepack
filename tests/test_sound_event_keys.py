@@ -76,9 +76,14 @@ def make_ogg_page(body=b"test", *, header_type=2, seq=0):
 VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
              + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
 
+# Minimal well-formed comment header (issue #82: vendor length 0,
+# comment count 0, framing byte 0x01).
+VORBIS_COMMENT = (b"\x03vorbis" + struct.pack("<I", 0)
+                  + struct.pack("<I", 0) + b"\x01")
+
 # Final page carries EOS (0x04, issue #104).
 OGG = (make_ogg_page(VORBIS_ID)
-       + make_ogg_page(b"\x03vorbis" + b"\x00" * 10, header_type=0, seq=1)
+       + make_ogg_page(VORBIS_COMMENT, header_type=0, seq=1)
        + make_ogg_page(b"\x05vorbis" + b"\x00" * 10, header_type=0x04, seq=2))
 
 SOUNDS = "assets/minecraft/sounds.json"
