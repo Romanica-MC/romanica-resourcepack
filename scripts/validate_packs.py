@@ -43,7 +43,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     is 0, channels at offset 11 and sample rate uint32 LE at offset 12 are
     at least 1, blocksize byte at offset 28 has both exponents in 6..13
     with blocksize_0 <= blocksize_1 per issue #99, framing bit at offset
-    29 has its LSB set); BOS only on the
+    29 has its LSB set); the comment
+    header's length-prefixed fields are in bounds and its framing byte
+    has its LSB set (issue #82: vendor and per-comment lengths and the
+    comment count must fit the packet, the framing byte must be present
+    with its low bit set; trailing bytes after the framing byte are
+    tolerated, as libvorbis accepts them); BOS only on the
     first page,
     sequence numbers starting at 0 and incrementing by one, a constant serial
     per stream, and the continued-packet flag agreeing with whether the
@@ -661,8 +666,9 @@ VORBIS_SETUP_HEADER_LEN = 8  # packet type (1) + "vorbis" (6) + codebook count (
 # The three mandatory Vorbis header packets, in order: (prefix, minimum
 # length, ordinal, name, packet-type byte as shown in error messages).
 # Only the type+magic prefix is checked (plus, for setup, that the byte
-# at offset 7 exists); the comment/setup header bodies need a Vorbis
-# decoder to parse and are out of scope (issues #63, #89).
+# at offset 7 exists); the setup header body needs a Vorbis decoder to
+# parse and is out of scope (issues #63, #89). The comment header's
+# length fields and framing bit are checked in bounds only (issue #82).
 VORBIS_HEADER_PACKETS = (
     (VORBIS_ID_HEADER_PREFIX, VORBIS_ID_HEADER_LEN, "first",
      "identification header", "0x01"),
@@ -701,7 +707,15 @@ def _ogg_structure_error(data: bytes):
     (offset 28) must have both exponents in 6..13 with blocksize_0's
     exponent not exceeding blocksize_1's (issue #99), and the framing
     bit (offset 29) must have its LSB set; any length past 30 bytes is
-    deliberately not checked. BOS (0x02)
+    deliberately not checked. The comment
+    header's internals are checked on the reassembled packet (issue
+    #82): the uint32LE vendor length at offset 7, the uint32LE
+    user-comment count after the vendor bytes, and each comment's
+    uint32LE length must stay within the packet, and the framing byte
+    after the last comment must be present with its LSB set. Bounds
+    and framing-bit only: trailing bytes after the framing byte are
+    tolerated (shipped blaze files carry them) and the framing byte
+    need not equal 0x01. BOS (0x02)
     marks only the first page; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
     the stream; the continued-packet flag (0x01) on each page must agree
@@ -864,6 +878,77 @@ def _ogg_structure_error(data: bytes):
                                     f"(framing byte "
                                     f"0x{header_packet[29]:02x} at "
                                     f"offset 29 must have its LSB set)")
+                    elif header_packets_done == 1:
+                        # Comment-header internals (issue #82), checked
+                        # on the reassembled packet: length-prefixed
+                        # fields in bounds, framing byte present with
+                        # its LSB set. Trailing bytes after the framing
+                        # byte are tolerated (libvorbis accepts them).
+                        packet_len = len(header_packet)
+                        if packet_len < 11:
+                            return (f"invalid Vorbis comment header "
+                                    f"vendor length missing in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(packet is {packet_len} bytes, "
+                                    f"vendor length at offset 7 needs "
+                                    f"4 bytes)")
+                        vendor_len, = struct.unpack_from(
+                            "<I", header_packet, 7)
+                        if vendor_len > packet_len - 11:
+                            return (f"invalid Vorbis comment header "
+                                    f"vendor length {vendor_len} in "
+                                    f"Ogg page {page} at offset {pos} "
+                                    f"(vendor length at offset 7 "
+                                    f"overruns the {packet_len}-byte "
+                                    f"packet)")
+                        cursor = 11 + vendor_len
+                        if packet_len - cursor < 4:
+                            return (f"invalid Vorbis comment header "
+                                    f"comment count missing in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(comment count at offset "
+                                    f"{cursor} needs 4 bytes in the "
+                                    f"{packet_len}-byte packet)")
+                        comment_count, = struct.unpack_from(
+                            "<I", header_packet, cursor)
+                        cursor += 4
+                        for index in range(comment_count):
+                            if packet_len - cursor < 4:
+                                return (f"invalid Vorbis comment "
+                                        f"header comment {index} "
+                                        f"length missing in Ogg page "
+                                        f"{page} at offset {pos} "
+                                        f"(comment count "
+                                        f"{comment_count} exceeds the "
+                                        f"comments present in the "
+                                        f"{packet_len}-byte packet)")
+                            comment_len, = struct.unpack_from(
+                                "<I", header_packet, cursor)
+                            cursor += 4
+                            if comment_len > packet_len - cursor:
+                                return (f"invalid Vorbis comment "
+                                        f"header comment {index} "
+                                        f"length {comment_len} in Ogg "
+                                        f"page {page} at offset {pos} "
+                                        f"(comment length overruns "
+                                        f"the {packet_len}-byte "
+                                        f"packet)")
+                            cursor += comment_len
+                        if cursor >= packet_len:
+                            return (f"invalid Vorbis comment header "
+                                    f"framing byte missing in Ogg "
+                                    f"page {page} at offset {pos} "
+                                    f"(packet ends at offset "
+                                    f"{packet_len} before the framing "
+                                    f"byte)")
+                        if not (header_packet[cursor] & 0x01):
+                            return (f"invalid Vorbis comment header "
+                                    f"framing bit clear in Ogg page "
+                                    f"{page} at offset {pos} "
+                                    f"(framing byte "
+                                    f"0x{header_packet[cursor]:02x} "
+                                    f"at offset {cursor} must have "
+                                    f"its LSB set)")
                     header_packets_done += 1
                     header_packet = bytearray()
         last_page_pos = pos

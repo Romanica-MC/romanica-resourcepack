@@ -41,7 +41,10 @@ CONTINUED = 0x01
 # set at 29; blocksize byte 0xb8 at 28).
 VORBIS_ID = (b"\x01vorbis" + struct.pack("<I", 0) + bytes([2])
              + struct.pack("<I", 44100) + b"\x00" * 12 + b"\xb8\x01")
-VORBIS_COMMENT = b"\x03vorbis" + b"\x00" * 10
+# Minimal well-formed comment header (issue #82: vendor length 0,
+# comment count 0, framing byte 0x01).
+VORBIS_COMMENT = (b"\x03vorbis" + struct.pack("<I", 0)
+                  + struct.pack("<I", 0) + b"\x01")
 # The planted bug: packet 3 is exactly the 7-byte magic, with no
 # vorbis_codebook_count byte at offset 7.
 VORBIS_SETUP_TRUNCATED = b"\x05vorbis"
