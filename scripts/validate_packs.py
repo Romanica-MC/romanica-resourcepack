@@ -10,7 +10,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     with non-zero width/height and legal bit-depth/color-type/compression/
     filter/interlace fields, at least one IDAT whose concatenated payload
     inflates as a zlib stream to exactly the raw length the IHDR geometry
-    (dimensions, bit depth, color type, interlace passes) requires, an
+    (dimensions, bit depth, color type, interlace passes) requires with
+    every scanline filter byte (including each Adam7 pass) in 0 to 4
+    (issue #103), an
     IEND with no trailing data, and chunk semantics (issue #58): no unknown
     critical chunks, PLTE at most once before IDAT with a length that is a
     multiple of 3 (required for color type 3, forbidden for color types
@@ -206,41 +208,90 @@ PNG_SINGLETON_CHUNKS = {
 }
 
 
-def _expected_inflated_len(width, height, bit_depth, color_type, interlace):
-    """Raw (inflated IDAT) byte count the IHDR geometry requires.
+def _scanline_segments(width, height, bit_depth, color_type, interlace):
+    """(row length, row count) per pass, in inflated-stream order.
 
     Every scanline costs one filter byte plus ceil(pixels * channels *
-    bit_depth / 8) data bytes; interlaced images sum that over the seven
-    Adam7 passes, empty passes contributing nothing.
+    bit_depth / 8) data bytes; interlaced images have one segment per
+    non-empty Adam7 pass. Compact (at most 7 entries) however tall the
+    IHDR claims to be, so a crafted declaration cannot force a huge
+    per-row list.
     """
     channels = PNG_CHANNELS[color_type]
 
-    def pass_len(pw, ph):
-        if pw <= 0 or ph <= 0:
-            return 0
-        return ph * (1 + (pw * channels * bit_depth + 7) // 8)
+    def row_len(pw):
+        return 1 + (pw * channels * bit_depth + 7) // 8
 
     if not interlace:
-        return pass_len(width, height)
-    total = 0
+        if width <= 0 or height <= 0:
+            return []
+        return [(row_len(width), height)]
+    segments = []
     for x0, y0, dx, dy in PNG_ADAM7_PASSES:
         pw = (width - x0 + dx - 1) // dx if width > x0 else 0
         ph = (height - y0 + dy - 1) // dy if height > y0 else 0
-        total += pass_len(pw, ph)
-    return total
+        if pw > 0 and ph > 0:
+            segments.append((row_len(pw), ph))
+    return segments
 
 
-def _inflate_idat(idat_data: bytes, expected: int):
-    """(inflated length, error or None) for concatenated IDAT payloads.
+def _expected_inflated_len(width, height, bit_depth, color_type, interlace):
+    """Raw (inflated IDAT) byte count the IHDR geometry requires."""
+    return sum(row_len * count for row_len, count in
+               _scanline_segments(width, height, bit_depth, color_type,
+                                  interlace))
+
+
+def _inflate_idat(idat_data: bytes, expected: int, scanlines=()):
+    """(inflated length, error or None, filter error or None).
 
     Streams the inflation in bounded chunks and stops once the output
     exceeds `expected`, so a crafted entry cannot force unbounded
     allocation. A stream that errors, never reaches its end, or has
     trailing bytes after its end is not a well-formed zlib stream.
+
+    When `scanlines` ((row length, row count) segments from
+    _scanline_segments) is given, the first byte of every scanline is
+    value-checked as the data streams past (PNG defines filter types
+    0-4 only, issue #103); the first offending filter type is returned
+    as the third value instead of failing mid-stream, so the caller
+    can report a length mismatch first when the scanline boundaries
+    cannot be trusted. Only the bytes at scanline starts are
+    inspected, and at most one 64 KiB chunk is held at a time.
     """
     inflater = zlib.decompressobj()
     total = 0
     pos = 0
+    filter_problem = None
+    seg_index = 0
+    rows_left = scanlines[0][1] if scanlines else 0
+    col = 0  # offset within the current scanline; 0 = next byte is a filter byte
+    scanline = 0  # stream-order scanline index of the current row
+
+    def check_filters(chunk):
+        nonlocal seg_index, rows_left, col, scanline, filter_problem
+        if filter_problem is not None:
+            return
+        i = 0
+        while i < len(chunk) and seg_index < len(scanlines):
+            row_len = scanlines[seg_index][0]
+            if col == 0 and chunk[i] > 4:
+                filter_problem = (
+                    f"invalid scanline filter type {chunk[i]} at offset "
+                    f"{total + i} (scanline {scanline}, expected 0 to 4)")
+                return
+            take = min(row_len - col, len(chunk) - i)
+            i += take
+            col += take
+            if col == row_len:
+                col = 0
+                scanline += 1
+                rows_left -= 1
+                if rows_left == 0:
+                    seg_index += 1
+                    if seg_index < len(scanlines):
+                        rows_left = scanlines[seg_index][1]
+
     try:
         while not inflater.eof:
             if inflater.unconsumed_tail:
@@ -252,17 +303,22 @@ def _inflate_idat(idat_data: bytes, expected: int):
                 pos += len(chunk)
             else:
                 break
-            total += len(inflater.decompress(chunk, 65536))
+            inflated_chunk = inflater.decompress(chunk, 65536)
+            check_filters(inflated_chunk)
+            total += len(inflated_chunk)
             if total > expected:
                 return total, (f"IDAT inflated length exceeds expected "
-                               f"{expected} bytes for IHDR geometry")
+                               f"{expected} bytes for IHDR geometry"), \
+                    filter_problem
     except zlib.error as e:
-        return total, f"IDAT data is not a valid zlib stream ({e})"
+        return total, f"IDAT data is not a valid zlib stream ({e})", \
+            filter_problem
     if not inflater.eof:
-        return total, "IDAT data is a truncated zlib stream"
+        return total, "IDAT data is a truncated zlib stream", filter_problem
     if inflater.unused_data or pos < len(idat_data):
-        return total, "IDAT zlib stream has trailing data after its end"
-    return total, None
+        return total, "IDAT zlib stream has trailing data after its end", \
+            filter_problem
+    return total, None, filter_problem
 
 
 def _png_structure_error(data: bytes):
@@ -291,6 +347,14 @@ def _png_structure_error(data: bytes):
     sequence, so no other chunk may appear between them; once a non-IDAT
     chunk follows an IDAT, any later IDAT is an error. A chunk after the
     final IDAT does not intervene and is unaffected by this rule.
+
+    Scanline filters (issue #103): the first byte of every scanline in
+    the inflated IDAT — including each Adam7 pass of an interlaced
+    image — must be a filter type 0 to 4; the PNG specification
+    defines no others and decoders reject them. The check runs while
+    streaming the inflation (bounded, as above) and is reported once
+    the inflated length matches the geometry, so a length mismatch
+    is still named as one when the boundaries cannot be trusted.
 
     Ancillary singletons (issue #73): gAMA, cHRM, iCCP, sBIT, sRGB, bKGD,
     hIST, pHYs and tIME may appear at most once each; bKGD must precede
@@ -524,14 +588,20 @@ def _png_structure_error(data: bytes):
     if color_type == 3 and not seen_plte:
         return ("missing PLTE chunk (PLTE is required for color type 3 "
                 "indexed-color images)")
-    expected = _expected_inflated_len(width, height, bit_depth, color_type, interlace)
-    inflated, problem = _inflate_idat(b"".join(idat_parts), expected)
+    scanlines = _scanline_segments(width, height, bit_depth, color_type,
+                                   interlace)
+    expected = _expected_inflated_len(width, height, bit_depth, color_type,
+                                      interlace)
+    inflated, problem, filter_problem = _inflate_idat(
+        b"".join(idat_parts), expected, scanlines)
     if problem is not None:
         return problem
     if inflated != expected:
         return (f"IDAT inflated length {inflated} does not match expected "
                 f"{expected} bytes for {width}x{height} IHDR (bit depth "
                 f"{bit_depth}, color type {color_type}, interlace {interlace})")
+    if filter_problem is not None:
+        return filter_problem
     return None
 
 
