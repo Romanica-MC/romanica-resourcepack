@@ -107,6 +107,15 @@ class BuildTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_pack.build(str(src), str(dst))
 
+    def test_refuses_duplicate_entries_without_output(self):
+        src, dst = self.dir / "in.zip", self.dir / "out.zip"
+        write_zip(src, self.ENTRIES + [(self.KEPT_ASSET, b"second-copy")])
+        with self.assertRaises(SystemExit) as caught:
+            build_pack.build(str(src), str(dst))
+        self.assertIn(str(src), str(caught.exception))
+        self.assertIn("duplicate zip entries", str(caught.exception))
+        self.assertFalse(dst.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

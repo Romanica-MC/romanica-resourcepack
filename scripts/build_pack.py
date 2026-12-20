@@ -6,7 +6,9 @@
 Drops the junk entries listed below, sets the pack.mcmeta description, and writes every
 entry in sorted order with a fixed timestamp, fixed permissions and the same compression,
 so the same input always gives a byte-identical output (and the same SHA-1). The plugin
-pins that SHA-1, so an accidental rebuild must not change it.
+pins that SHA-1, so an accidental rebuild must not change it. A source zip with duplicate
+entry names is refused (which copy a client loads is loader-dependent), before any output
+is written.
 """
 import json
 import re
@@ -116,6 +118,8 @@ def build(src: str, dst: str) -> None:
         names = sorted(n for n in zin.namelist() if not n.endswith("/") and not dropped(n))
         if "pack.mcmeta" not in names:
             raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
+        if len(names) != len(set(names)):
+            raise SystemExit(f"{src}: duplicate zip entries")
         data = {n: zin.read(n) for n in names}
     data["pack.mcmeta"] = set_description(data["pack.mcmeta"])
 

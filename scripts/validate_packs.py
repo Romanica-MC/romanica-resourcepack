@@ -58,7 +58,9 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - each zip entry uses STORED or DEFLATED compression (the only methods the
     Java client reads) and reads back cleanly — corrupt, truncated, bad-CRC,
     or unsupported-method entries are named ERRORs, never a crash, and the
-    remaining entries/zips are still checked
+    remaining entries/zips are still checked; an entry name stored more than
+    once is an ERROR, since which copy the client loads is loader-dependent
+    (issue #27)
   - each zip has pack.mcmeta at its root, and that pack.mcmeta is semantically
     sane (min/max/supported format majors consistent, not min > max, no
     over-promising ceiling past the known format) per the Minecraft Wiki
@@ -2465,6 +2467,15 @@ def check_zip(path: str):
         return 0, 0, 0, None
     with zf:
         infos = zf.infolist()
+        # A name stored twice is ambiguous: the Java client's choice between
+        # the copies is loader-dependent, so never bless such a pack (#27).
+        counts = {}
+        for info in infos:
+            counts[info.filename] = counts.get(info.filename, 0) + 1
+        for name, count in sorted(counts.items()):
+            if count > 1:
+                errors.append(
+                    f"{path}: {name}: duplicate zip entry ({count} copies)")
         for info in infos:
             # orig_filename is the name as stored in the archive; filename has OS
             # separators folded to "/" on Windows, which would hide a backslash entry.
