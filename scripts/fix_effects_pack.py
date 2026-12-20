@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch the EFFECTS pack zip for Minecraft 26.3, deterministically.
+"""Patch the EFFECTS pack zip for Minecraft 26.4, deterministically.
 
     python3 scripts/fix_effects_pack.py <input.zip> <output.zip>
 
@@ -8,11 +8,12 @@ on the `textures`/`v2.0.1` releases; it is never committed to this tree).
 Same conventions as build_pack.py: sorted entries, fixed 1980 timestamp,
 fixed permissions, ZIP_DEFLATED level 9, and the same known converter-junk
 drops (none occur in the current EFFECTS asset; any drop is printed).
-Only pack.mcmeta changes: Romanica description, max_format reaching 26.3.
+Only pack.mcmeta changes: Romanica description, max_format reaching 26.4.
 
 Format values (Minecraft Wiki, "Pack format" + "Pack.mcmeta"):
-  - 26.3 resource pack format is 97.1 (26.2 is 88.0), so max_format [97, 1]
-    is the first range that admits a 26.3 client; min_format stays [88, 0].
+  - 26.4 resource pack format is 104.0 (26.3 is 97.1, 26.2 is 88.0), so
+    max_format [104, 0] is the tested ceiling; it still admits 26.3 clients
+    down to min_format [88, 0], which stays untouched.
   - Since 1.21.9, `supported_formats` is forbidden when the declared range
     starts at resource format 65 or higher, and required only when it starts
     below 65 (the BASE pack's [46, 0] floor is that case, not this one).
@@ -28,6 +29,7 @@ import zipfile
 
 from validate_packs import norm_format
 
+# v2.0.2 was never published, so the first Romanica EFFECTS release keeps it.
 DESCRIPTION = "Romanica EFFECTS Pack v2.0.2"
 
 # Same conversion leftovers build_pack.py drops from the BASE pack.
@@ -40,7 +42,7 @@ DROP_PREFIXES = (
 
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 FILE_MODE = 0o100644
-MAX_FORMAT = [97, 1]  # 26.3 resource pack format 97.1
+MAX_FORMAT = [104, 0]  # 26.4 resource pack format 104.0 (26.3 is 97.1)
 LEGACY_FLOOR = 65  # resource formats below this still require supported_formats
 
 
