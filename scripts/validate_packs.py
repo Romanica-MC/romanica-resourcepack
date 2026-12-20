@@ -226,6 +226,10 @@ SOUND_EVENT_KEY_RE = re.compile(r"(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+")
 # same shape (issue #140).
 FEATURE_FLAG_RE = SOUND_EVENT_KEY_RE
 OVERSIZE_PX = 1024
+# .png.mcmeta texture section: mipmap_strategy is one of these enum strings
+# (default auto) and alpha_cutoff_bias is a number (default 0), per the wiki
+# Resource pack properties tree (issue #148).
+MIPMAP_STRATEGIES = ("auto", "mean", "cutout", "strict_cutout", "dark_cutout")
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
 TOP_ENTRIES = 10
 
@@ -1657,7 +1661,11 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
         # client; wrong-typed values fail deserialization and the texture
         # silently loses the behaviour. Checked independently of the
         # animation branch below, which a texture-only file would skip.
-        # Unknown keys inside texture are out of scope (as for animation).
+        # mipmap_strategy (enum string, default auto) and alpha_cutoff_bias
+        # (float, default 0) are the section's other client fields (issue
+        # #148): a wrong type or unknown strategy drops the whole section
+        # the same way. Unknown keys inside texture are out of scope (as
+        # for animation).
         if "texture" in parsed:
             texture = parsed["texture"]
             if not isinstance(texture, dict):
@@ -1670,6 +1678,19 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                         errors.append(
                             f"{where}: {name}: texture.{field} must be a "
                             f"boolean, got {texture[field]!r}")
+                if "mipmap_strategy" in texture:
+                    strategy = texture["mipmap_strategy"]
+                    if (not isinstance(strategy, str)
+                            or strategy not in MIPMAP_STRATEGIES):
+                        errors.append(
+                            f"{where}: {name}: texture.mipmap_strategy must be "
+                            f"one of {', '.join(MIPMAP_STRATEGIES)}, "
+                            f"got {strategy!r}")
+                if ("alpha_cutoff_bias" in texture
+                        and not _is_number(texture["alpha_cutoff_bias"])):
+                    errors.append(
+                        f"{where}: {name}: texture.alpha_cutoff_bias must be a "
+                        f"number, got {texture['alpha_cutoff_bias']!r}")
         if "animation" not in parsed:
             continue
         anim = parsed["animation"]
