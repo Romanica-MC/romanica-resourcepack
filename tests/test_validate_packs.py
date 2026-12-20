@@ -1452,6 +1452,40 @@ class EntryNameSegmentTest(unittest.TestCase):
         self.assertEqual(rc, 0, f"expected exit 0:\n{out}")
 
 
+class DuplicateEntryTest(unittest.TestCase):
+    """The same entry name stored twice must fail (issue #27).
+
+    Which copy a Minecraft client loads is loader-dependent, so a pack with
+    duplicate names must never validate clean.
+    """
+
+    def run_entries(self, entries):
+        with tempfile.TemporaryDirectory() as td:
+            write_zip(Path(td) / "pack.zip", entries)
+            result = run_validator_dir(td)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_duplicate_entry_name_rejected(self):
+        name = "assets/minecraft/textures/block/dup.png"
+        rc, out = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            (name, make_png(8, 8, (255, 0, 0))),
+            (name, make_png(8, 8, (0, 0, 255))),
+        ])
+        self.assertEqual(rc, 1, out)
+        self.assertIn(name, out)
+        self.assertIn("duplicate zip entry", out)
+        self.assertIn("1 error(s)", out)
+
+    def test_unique_entries_pass(self):
+        rc, out = self.run_entries([
+            ("pack.mcmeta", PACK_MCMETA),
+            ("assets/minecraft/textures/block/a.png", make_png(8, 8, (255, 0, 0))),
+            ("assets/minecraft/textures/block/b.png", make_png(8, 8, (0, 0, 255))),
+        ])
+        self.assertEqual(rc, 0, out)
+
+
 class DeepJsonTest(unittest.TestCase):
     """Deeply nested JSON must fail as an ERROR, not abort (issue #57).
 
