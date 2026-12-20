@@ -138,7 +138,15 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     atlas roots carry a "sources" list of typed source objects
     (minecraft: prefix optional) with per-type required fields for
     directory/single/paletted_permutations (whose "permutations" values
-    and "textures" elements must be strings, issue #123). Unknown extra
+    and "textures" elements must be strings, issue #123). A
+    paletted_permutations source's palette_key, permutations values and
+    textures elements must also resolve to a texture in the same pack
+    (assets/<namespace>/textures/<path>.png, or for palettes also the
+    26.3+ assets/<namespace>/textures/palettes/<path>.png): the source
+    derives sprites from those inputs, so a missing one cannot load and
+    silently loses every derived sprite. Other atlas references may
+    resolve from a lower pack (vanilla), since the game merges the sprite
+    sources of all active packs per atlas (issue #20). Unknown extra
     fields and unknown equipment layer keys are client-ignored and
     accepted.
     https://minecraft.wiki/w/Items_model_definition
@@ -1982,6 +1990,43 @@ def check_equipment(where: str, entries: dict) -> None:
                         f"got {layer['use_player_texture']!r}")
 
 
+def _texture_reference_paths(ref: str, *, palette: bool) -> list:
+    """Candidate texture entry paths for an atlas resource location.
+
+    Resource locations default to the minecraft namespace and resolve to
+    assets/<namespace>/textures/<path>.png. Palette textures additionally
+    accept the 26.3+ textures/palettes/ location: the pack supports both
+    sides of that move.
+    """
+    ns, _, path = ref.partition(":")
+    if not path:
+        ns, path = "minecraft", ns
+    paths = [f"assets/{ns}/textures/{path}.png"]
+    if palette:
+        paths.append(f"assets/{ns}/textures/palettes/{path}.png")
+    return paths
+
+
+def _check_paletted_texture_ref(where: str, name: str, at: str, field: str,
+                               ref, entries: dict, *, palette: bool) -> None:
+    """A paletted_permutations input must be a texture this pack ships.
+
+    The source derives its sprites from these inputs, so a reference the
+    pack does not ship cannot load from here (and if it resolves from a
+    lower pack, this source is only a duplicate of that pack's). Other
+    atlas reference types are not checked: they add an already-named
+    sprite, which a lower pack may legitimately provide (issue #20).
+    """
+    if not isinstance(ref, str):
+        return  # already reported as a type error
+    paths = _texture_reference_paths(ref, palette=palette)
+    if not any(path in entries for path in paths):
+        errors.append(
+            f"{where}: {name}: atlas definition {at} paletted_permutations: "
+            f"{field} {ref!r} does not resolve to a texture in this pack "
+            f"(expected {' or '.join(paths)})")
+
+
 def check_atlases(where: str, entries: dict) -> None:
     """entries: name -> bytes for one pack (zip contents or loose tree)."""
     for name in sorted(entries):
@@ -2041,6 +2086,10 @@ def check_atlases(where: str, entries: dict) -> None:
                         f"{where}: {name}: atlas definition {at} "
                         f"paletted_permutations: 'palette_key' must be a "
                         f"string, got {source.get('palette_key')!r}")
+                else:
+                    _check_paletted_texture_ref(
+                        where, name, at, "'palette_key'",
+                        source["palette_key"], entries, palette=True)
                 if not isinstance(source.get("permutations"), dict):
                     errors.append(
                         f"{where}: {name}: atlas definition {at} "
@@ -2054,6 +2103,10 @@ def check_atlases(where: str, entries: dict) -> None:
                                 f"paletted_permutations: 'permutations'"
                                 f"[{key!r}] must be a string, "
                                 f"got {value!r}")
+                        else:
+                            _check_paletted_texture_ref(
+                                where, name, at, f"'permutations'[{key!r}]",
+                                value, entries, palette=True)
                 if not isinstance(source.get("textures"), list):
                     errors.append(
                         f"{where}: {name}: atlas definition {at} "
@@ -2067,6 +2120,10 @@ def check_atlases(where: str, entries: dict) -> None:
                                 f"paletted_permutations: 'textures'"
                                 f"[{tpos}] must be a string, "
                                 f"got {texture!r}")
+                        else:
+                            _check_paletted_texture_ref(
+                                where, name, at, f"'textures'[{tpos}]",
+                                texture, entries, palette=False)
 
 
 def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
