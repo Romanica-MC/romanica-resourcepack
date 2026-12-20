@@ -11,6 +11,7 @@ Run: python -m unittest tests.test_release_manifest -v
 """
 import hashlib
 import io
+import json
 import os
 import struct
 import subprocess
@@ -260,6 +261,139 @@ class VerifyTest(TempZips):
         self.assertEqual(proc.returncode, 1, out + err)
         self.assertNotIn("Traceback", out + err)
         self.assertIn("changed:", out)
+
+
+class AssetNameCheckTest(TempZips):
+    """Issue #159: a Romanica asset name must agree with its description."""
+
+    def mcmeta(self, description):
+        return json.dumps({"pack": {"pack_format": 46,
+                                    "description": description}}).encode("utf-8")
+
+    def asset(self, name, description):
+        return self.zip(name, [("pack.mcmeta", self.mcmeta(description))])
+
+    def run_manifest(self, path):
+        return captured(release_manifest.main, [str(path)])
+
+    def test_matching_base_name_passes(self):
+        path = self.asset("Romanica_TexturePack_v2.0.11_26.4_BASE.zip",
+                          "Romanica Texture Pack v2.0.11")
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"file: {path.name}\n", out)
+        self.assertIn("sha256: ", out)
+        self.assertNotIn("name check", out)
+
+    def test_matching_effects_name_passes(self):
+        path = self.asset("Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip",
+                          "Romanica EFFECTS Pack v2.0.2")
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("name check", out)
+
+    def test_version_mismatch_names_both_values(self):
+        path = self.asset("Romanica_TexturePack_v2.0.10_26.4_BASE.zip",
+                          "Romanica Texture Pack v2.0.11")
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"file: {path.name}\n", out)  # manifest still prints
+        self.assertIn("version mismatch", out)
+        self.assertIn("v2.0.10", out)
+        self.assertIn("v2.0.11", out)
+        self.assertIn("Romanica Texture Pack v2.0.11", out)
+
+    def test_edition_mismatch_names_both_values(self):
+        path = self.asset("Romanica_TexturePack_v2.0.11_26.4_EFFECTS.zip",
+                          "Romanica Texture Pack v2.0.11")
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"file: {path.name}\n", out)
+        self.assertIn("edition mismatch", out)
+        self.assertIn("EFFECTS", out)
+        self.assertIn("BASE", out)
+        self.assertIn("Romanica Texture Pack v2.0.11", out)
+
+    def test_malformed_names_are_reported(self):
+        names = [
+            "Romanica_TexturePack_v2.0.11_26.4.zip",           # no edition
+            "Romanica_TexturePack_v2.0.11_26.4_effects.zip",   # lowercase edition
+            "Romanica_TexturePack_v2.0.11_26.4_BASE.zip.bak",  # trailing junk
+            "Romanica_TexturePack_v2.0_26.4_BASE.zip",         # short version
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                path = self.asset(name, "Romanica Texture Pack v2.0.11")
+                rc, out = self.run_manifest(path)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("malformed Romanica asset name", out)
+                self.assertIn(name, out)
+                self.assertIn(f"file: {name}\n", out)
+
+    def test_non_romanica_names_are_accepted(self):
+        names = [
+            "pack.zip",
+            "MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip",
+            "Romanica_Bedrock_v2.0.11.zip",
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                path = self.zip(name, [("a.txt", b"a")])
+                rc, out = self.run_manifest(path)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("name check", out)
+
+    def test_romanica_name_without_pack_mcmeta_fails(self):
+        path = self.zip("Romanica_TexturePack_v2.0.11_26.4_BASE.zip",
+                        [("a.txt", b"a")])
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"file: {path.name}\n", out)
+        self.assertIn("pack.mcmeta is missing", out)
+
+    def test_unrecognized_description_fails(self):
+        path = self.asset("Romanica_TexturePack_v2.0.11_26.4_BASE.zip",
+                          "ImperiumMC Texture Pack v2.0.7")
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 1)
+        self.assertIn("ImperiumMC Texture Pack v2.0.7", out)
+        self.assertIn("not a Romanica brand/version", out)
+
+    def test_text_component_description_is_read(self):
+        for description in ({"text": "Romanica Texture Pack v2.0.11"},
+                            ["Romanica Texture ", {"text": "Pack v2.0.11"}]):
+            with self.subTest(description=description):
+                path = self.asset("Romanica_TexturePack_v2.0.11_26.4_BASE.zip",
+                                  description)
+                rc, out = self.run_manifest(path)
+                self.assertEqual(rc, 0, out)
+
+    def test_invalid_json_mcmeta_fails(self):
+        path = self.zip("Romanica_TexturePack_v2.0.11_26.4_BASE.zip",
+                        [("pack.mcmeta", b"{not json")])
+        rc, out = self.run_manifest(path)
+        self.assertEqual(rc, 1)
+        self.assertIn("not valid JSON", out)
+
+    def test_one_bad_zip_makes_the_run_exit_1(self):
+        good = self.asset("Romanica_TexturePack_v2.0.11_26.4_BASE.zip",
+                          "Romanica Texture Pack v2.0.11")
+        bad = self.asset("Romanica_TexturePack_v2.0.10_26.4_BASE.zip",
+                         "Romanica Texture Pack v2.0.11")
+        rc, out = captured(release_manifest.main, [str(good), str(bad)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.count("file: "), 2)
+        self.assertIn("version mismatch", out)
+
+    def test_verify_mode_is_unchanged(self):
+        entries = [("pack.mcmeta",
+                    self.mcmeta("Romanica Texture Pack v2.0.11")),
+                   ("a.txt", b"a")]
+        expected = self.zip("Romanica_TexturePack_v2.0.10_26.4_BASE.zip", entries)
+        actual = self.zip("actual.zip", entries)
+        rc, out = captured(release_manifest.verify, str(expected), str(actual))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("name check", out)
 
 
 class UsageTest(TempZips):

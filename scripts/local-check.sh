@@ -7,8 +7,13 @@
 # Usage: scripts/local-check.sh [--with-tests]
 #   --with-tests (or CHECK_TESTS=1) also runs the unit test suite. Opt-in because the
 #   suite takes minutes; routine runs stay fast, the release flow passes the flag.
-set -euo pipefail
-cd "$(dirname "$0")/.."
+#
+# Both checks always run and report; the exit code is non-zero if either fails
+# (issue #23). The scratch rebuild lives outside the tree in a mktemp directory
+# that the EXIT trap removes (INT/TERM included), so no path leaves
+# rebuilt-local.zip behind for validate_packs.py to walk as a phantom second pack.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
 
 with_tests="${CHECK_TESTS:-0}"
 for arg in "$@"; do
@@ -21,10 +26,42 @@ for arg in "$@"; do
   esac
 done
 
-python scripts/validate_packs.py .
-python scripts/build_pack.py resourcepack.zip rebuilt-local.zip
-python scripts/release_manifest.py --verify resourcepack.zip rebuilt-local.zip
-rm -f rebuilt-local.zip
+scratch_dir="$(mktemp -d)" || {
+  echo "LOCAL CHECK: cannot create a scratch directory" >&2
+  exit 1
+}
+trap 'rm -rf -- "$scratch_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+scratch="$scratch_dir/rebuilt-local.zip"
+compare_log="$scratch_dir/compare.log"
+
+status=0
+
+if ! python scripts/validate_packs.py .; then
+  echo "LOCAL CHECK: VALIDATION FAILED" >&2
+  status=1
+fi
+
+if ! python scripts/build_pack.py resourcepack.zip "$scratch"; then
+  echo "LOCAL CHECK: REBUILD FAILED" >&2
+  status=1
+elif python scripts/release_manifest.py --verify resourcepack.zip "$scratch" \
+    | tee "$compare_log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+  entries="$(sed -n 's/^entries: \([0-9][0-9]*\)$/\1/p' "$compare_log" | tail -n 1)"
+  differences="$(sed -n 's/^differences: \([0-9][0-9]*\)$/\1/p' "$compare_log" | tail -n 1)"
+  if [ -n "$entries" ] && [ -n "$differences" ]; then
+    echo "rebuild content-identical: $entries entries, $differences differences"
+  fi
+else
+  echo "LOCAL CHECK: REBUILD CONTENT COMPARE FAILED" >&2
+  status=1
+fi
+
+if [ "$status" -ne 0 ]; then
+  echo "LOCAL CHECK: FAILED" >&2
+  exit 1
+fi
 
 test_status=0
 if [ "$with_tests" = 1 ]; then

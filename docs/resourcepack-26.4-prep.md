@@ -79,26 +79,29 @@ Checked against the official 26.4 client jar assets:
   overridden). No `sounds.json`. Font textures present (`unicode_page_00`,
   `unicode_page_30`); no custom font JSON overrides. GUI/menu textures are
   overrides of existing vanilla paths only.
-- **Overrides:** 925 files override vanilla 26.4 paths; 611 files are pack-only
+- **Overrides:** 925 files override vanilla 26.4 paths; 592 files are pack-only
   (legacy-named textures/sounds/mcmeta carried forward; harmless on modern
   versions). No shaders.
 
 ## Validation & hashes
 
-Commands run locally (Windows, Python 3.11.9):
+Commands run locally (Windows, Python 3.13.0):
 
 ```sh
-python -m unittest tests.test_pack_metadata -v      # 4 tests, OK
-python -m unittest tests.test_validate_packs -v      # 25 tests, OK
+python -m unittest tests.test_pack_metadata -v      # 6 tests, OK
+python -m unittest tests.test_validate_packs -v      # 146 tests, OK
 python scripts/validate_packs.py                     # 1 zip, 0 errors, 0 warnings
 ```
 
-`resourcepack.zip` (rebuilt deterministically via `build_pack.py`):
+`resourcepack.zip` manifest for the current tree zip (rebuilt
+deterministically via `build_pack.py`). It changes with every rebuild, so
+regenerate it with `python scripts/release_manifest.py resourcepack.zip`
+rather than trusting these numbers after any pack change:
 
-- Size: 48,726,031 bytes
-- SHA-1: `e0bd6b481099ac6532302da417901056eed3604e`
-- SHA-256: `8fbaff8fa197e95f64c4ff65ac12c6479616924563084a29c87f6225d77102af`
-- Entries: 1,538 files
+- Size: 45,970,319 bytes
+- SHA-1: `c7522ff3d99b62af63d5ad726851fd248d1fb995`
+- SHA-256: `4a7f6500cd61c6378189e36f15a3eceeac257f55734bb61ab048d7385a388d2c`
+- Entries: 1,519 files
 
 ## Not done / follow-up (owner-gated)
 

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Shared deterministic zip conventions for the resource pack build scripts.
+
+Both scripts/build_pack.py (BASE rebuild) and scripts/fix_effects_pack.py
+(EFFECTS patch) drop the same known converter/legacy leftovers and write every
+kept entry in sorted order with a fixed timestamp, fixed permissions and the
+same compression, so the same input always gives a byte-identical output (and
+the same SHA-1).
+
+Each script keeps its own pack.mcmeta transform (build_pack.set_description vs
+fix_effects_pack.fix_mcmeta) and passes it to build(); CLI shapes and stdout
+stay in the scripts.
+"""
+import zipfile
+
+# Conversion leftovers from the packsmc.com converter, an unreferenced font backup,
+# and a pre-1.13 path leftover (the modern entity path is end_crystal/).
+DROP_EXACT = {"pack.credits.txt"}
+# Pre-1.13 texture-metadata leftover: the lit torch texture was renamed
+# redstone_torch_on.png -> redstone_torch.png in 1.13, and
+# redstone_torch.png.mcmeta already ships. The client associates metadata by
+# exact name (<texture>.png.mcmeta), and no redstone_torch_on.png exists in the
+# pack or in modern vanilla, so this file is silently ignored dead weight.
+DROP_EXACT.add("assets/minecraft/textures/block/redstone_torch_on.mcmeta")
+DROP_PREFIXES = (
+    "assets/minecraft/.packsmc/",
+    "assets/minecraft/font/old font/",
+    "assets/minecraft/textures/entity/endercrystal/",
+)
+
+# Verified redundant entries from docs/asset-diet-audit.md (reference evidence
+# re-checked against the shipped zip; tests/test_asset_diet_drops.py keeps it
+# honest). Do not add paths here without that evidence.
+DROP_EXACT |= {
+    # Legacy painting atlas sheet: per-variant painting textures are the live
+    # format since 1.19 and no JSON/mcmeta references the sheet.
+    "assets/minecraft/textures/painting/paintings_kristoffer_zetterstrand.png",
+    # Legacy armor layers, byte-identical to the live entity/equipment/* copies
+    # (1.21.2+; the pack floor is [46,0] = 1.21.4).
+    "assets/minecraft/textures/models/armor/chainmail_layer_1.png",
+    "assets/minecraft/textures/models/armor/chainmail_layer_2.png",
+    "assets/minecraft/textures/models/armor/diamond_layer_1.png",
+    "assets/minecraft/textures/models/armor/diamond_layer_2.png",
+    "assets/minecraft/textures/models/armor/gold_layer_1.png",
+    "assets/minecraft/textures/models/armor/gold_layer_2.png",
+    "assets/minecraft/textures/models/armor/iron_layer_1.png",
+    "assets/minecraft/textures/models/armor/iron_layer_2.png",
+    "assets/minecraft/textures/models/armor/leather_layer_1.png",
+    "assets/minecraft/textures/models/armor/leather_layer_1_overlay.png",
+    "assets/minecraft/textures/models/armor/leather_layer_2.png",
+    "assets/minecraft/textures/models/armor/netherite_layer_1.png",
+    "assets/minecraft/textures/models/armor/netherite_layer_2.png",
+    # Pre-1.13 renamed item textures: the modern names (pufferfish,
+    # tropical_fish, nether_quartz_ore) ship alongside.
+    "assets/minecraft/textures/item/fish_pufferfish_raw.png",
+    "assets/minecraft/textures/item/fish_clownfish_raw.png",
+    "assets/minecraft/textures/block/quartz_ore.png",
+    # Its .png.mcmeta companion ({"blur":false}, 14 B) attaches to the dropped
+    # PNG above; without this it ships orphaned with no texture (issue #34).
+    "assets/minecraft/textures/block/quartz_ore.png.mcmeta",
+}
+
+FIXED_TIME = (1980, 1, 1, 0, 0, 0)
+FILE_MODE = 0o100644
+
+
+def dropped(name: str) -> bool:
+    return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
+
+
+def read_entries(src: str, *, refuse_duplicates: bool = False):
+    """(sorted kept names, {name: bytes}, sorted dropped names) from src.
+
+    Directory entries are ignored. Refuses a zip with no pack.mcmeta at the
+    root, and optionally duplicate file entries (fix_effects does; build_pack
+    does not).
+    """
+    with zipfile.ZipFile(src) as zin:
+        all_names = zin.namelist()
+        names = sorted(n for n in all_names if not n.endswith("/") and not dropped(n))
+        drops = sorted({n for n in all_names if not n.endswith("/") and dropped(n)})
+        if "pack.mcmeta" not in names:
+            raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
+        if refuse_duplicates and len(names) != len(set(names)):
+            raise SystemExit(f"{src}: duplicate zip entries")
+        data = {n: zin.read(n) for n in names}
+    return names, data, drops
+
+
+def write_zip(dst: str, names, data) -> None:
+    with zipfile.ZipFile(dst, "w") as zout:
+        for name in names:
+            info = zipfile.ZipInfo(name, date_time=FIXED_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = FILE_MODE << 16
+            zout.writestr(info, data[name], compresslevel=9)
+
+
+def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False):
+    """Rewrite src into dst, applying transform(pack.mcmeta bytes).
+
+    Returns (kept names, dropped names) so a caller can report them.
+    """
+    names, data, drops = read_entries(src, refuse_duplicates=refuse_duplicates)
+    data["pack.mcmeta"] = transform(data["pack.mcmeta"])
+    write_zip(dst, names, data)
+    return names, drops
