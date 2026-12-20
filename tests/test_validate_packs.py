@@ -58,11 +58,14 @@ Spec referenced (checked 2026-12-13):
   positive ints; an orphan .png.mcmeta (no sibling .png in the same pack)
   fails (issue #71, tests/test_orphan_png_mcmeta.py).
   https://minecraft.wiki/w/Resource_pack#Texture_animation
-- PNG texture section (issue #109): a .png.mcmeta "texture" object, when
-  present, must be an object whose blur/clamp (the only fields in the
-  format) are booleans when present; checked independently of the
+- PNG texture section (issues #109, #148): a .png.mcmeta "texture" object,
+  when present, must be an object whose blur/clamp are booleans,
+  mipmap_strategy is one of the enum strings auto/mean/cutout/
+  strict_cutout/dark_cutout, and alpha_cutoff_bias is a number (int or
+  float; bool is rejected) when present; checked independently of the
   animation section, so a texture-only file is validated too. Unknown
   keys inside texture are out of scope (consistent with animation).
+  https://minecraft.wiki/w/Resource_pack
 - Ogg stream semantics (issue #51, tests/test_ogg_stream_semantics.py):
   first packet is the >=30-byte Vorbis identification header, BOS only on
   page one, sequence numbers from 0 incrementing by one, constant serial,
@@ -1172,11 +1175,12 @@ class PngMcmetaAnimationTest(unittest.TestCase):
 
 
 class PngMcmetaTextureTest(unittest.TestCase):
-    """Semantically invalid .png.mcmeta texture metadata (issue #109).
+    """Semantically invalid .png.mcmeta texture metadata (issues #109, #148).
 
-    The texture section (blur/clamp booleans) is checked independently
-    of the animation section, so a texture-only file (no "animation"
-    key) must not skip validation.
+    The texture section (blur/clamp booleans, mipmap_strategy enum string,
+    alpha_cutoff_bias number) is checked independently of the animation
+    section, so a texture-only file (no "animation" key) must not skip
+    validation.
     """
 
     PNG = "assets/minecraft/textures/test.png"
@@ -1225,6 +1229,49 @@ class PngMcmetaTextureTest(unittest.TestCase):
         self.assertTextureFails(
             {"texture": {"blur": "yes", "clamp": 1}},
             "texture.blur", "texture.clamp")
+
+    # --- mipmap_strategy / alpha_cutoff_bias types (issue #148) -------------
+
+    MIPMAP_STRATEGIES = ("auto", "mean", "cutout", "strict_cutout", "dark_cutout")
+
+    def test_mipmap_strategy_non_string_fails(self):
+        for bad in (5, 1.5, True, None, [], {}):
+            with self.subTest(bad=bad):
+                self.assertTextureFails(
+                    {"texture": {"mipmap_strategy": bad}},
+                    "texture.mipmap_strategy")
+
+    def test_mipmap_strategy_unknown_value_fails(self):
+        for bad in ("bogus", "", "AUTO", "strict-cutout", "auto "):
+            with self.subTest(bad=bad):
+                self.assertTextureFails(
+                    {"texture": {"mipmap_strategy": bad}},
+                    "texture.mipmap_strategy")
+
+    def test_alpha_cutoff_bias_non_number_fails(self):
+        for bad in ("x", True, False, None, [], {}):
+            with self.subTest(bad=bad):
+                self.assertTextureFails(
+                    {"texture": {"alpha_cutoff_bias": bad}},
+                    "texture.alpha_cutoff_bias")
+
+    def test_mipmap_strategy_and_alpha_cutoff_bias_both_wrong_report_both(self):
+        self.assertTextureFails(
+            {"texture": {"mipmap_strategy": "bogus", "alpha_cutoff_bias": "x"}},
+            "texture.mipmap_strategy", "texture.alpha_cutoff_bias")
+
+    def test_valid_mipmap_strategy_and_alpha_cutoff_bias_pass(self):
+        for strategy in self.MIPMAP_STRATEGIES:
+            with self.subTest(strategy=strategy):
+                self.assertTexturePasses(
+                    {"texture": {"mipmap_strategy": strategy}})
+        for good in (0, 1, -1, 2, 0.5, -0.25):
+            with self.subTest(bias=good):
+                self.assertTexturePasses(
+                    {"texture": {"alpha_cutoff_bias": good}})
+        self.assertTexturePasses(
+            {"texture": {"mipmap_strategy": "strict_cutout",
+                         "alpha_cutoff_bias": 0.5}})
 
     # --- independence from the animation branch ------------------------------
 
