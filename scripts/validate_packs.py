@@ -154,6 +154,23 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     rotation objects, uv/tintindex and parent/texture reference
     resolution are out of scope, per the Wiki "Model" spec.
     https://minecraft.wiki/w/Model
+  - each font definition at assets/<namespace>/font/<path>.json is
+    type-shape sane (issue #135): the root is an object; "providers",
+    when present, is a list of provider objects (an empty root and an
+    empty providers list pass); a provider's optional "filter"
+    is an object with boolean "uniform"/"jp", and its string "type"
+    (bitmap/space/ttf/unihex/reference, minecraft: prefix optional)
+    carries the type's required fields: bitmap a string "file", a list
+    of strings "chars", an int "ascent" and an optional int "height";
+    space an "advances" object of numbers; ttf a string "file", an int
+    "size", an optional int "oversample", a "shift" of exactly two ints
+    and a "skip" string or list of strings; unihex a string "hex_file"
+    and an optional "size_overrides" list of objects with one-character
+    string "from"/"to" and 0..32 int "left"/"right"; reference a string
+    "id". Reference resolution (bitmap file -> shipped texture,
+    reference id -> font file, hex_file -> archive) is out of scope,
+    per the Wiki "Font definition" spec.
+    https://minecraft.wiki/w/Font_definition
 Then prints a size report plus a per-zip size-budget report: exact-content
 duplicate PNGs, oversize PNGs split static-vs-animated, PBR (_n/_s) totals, and
 the largest entries. The budget is report-only — it never affects the exit code
@@ -2110,6 +2127,165 @@ def check_models(where: str, entries: dict) -> None:
                                         f"got {face['texture']!r}")
 
 
+# Known font provider types, bare (after stripping an optional
+# "minecraft:" prefix) (wiki "Font definition").
+FONT_PROVIDER_TYPES = frozenset({
+    "bitmap", "space", "ttf", "unihex", "reference",
+})
+
+
+def _check_font_provider(where: str, name: str, pos: int, provider) -> None:
+    label = f"providers[{pos}]"
+    if not isinstance(provider, dict):
+        errors.append(
+            f"{where}: {name}: font definition {label} must be an object, "
+            f"got {provider!r}")
+        return
+    if "filter" in provider:
+        filt = provider["filter"]
+        if not isinstance(filt, dict):
+            errors.append(
+                f"{where}: {name}: font definition {label}: 'filter' must "
+                f"be an object, got {filt!r}")
+        else:
+            for key in ("uniform", "jp"):
+                if key in filt and type(filt[key]) is not bool:
+                    errors.append(
+                        f"{where}: {name}: font definition {label}: filter "
+                        f"'{key}' must be a boolean, got {filt[key]!r}")
+    ptype = provider.get("type")
+    if not isinstance(ptype, str):
+        errors.append(
+            f"{where}: {name}: font definition {label}: 'type' must be a "
+            f"string, got {ptype!r}")
+        return
+    bare = (ptype[len("minecraft:"):]
+            if ptype.startswith("minecraft:") else ptype)
+    if bare not in FONT_PROVIDER_TYPES:
+        errors.append(
+            f"{where}: {name}: font definition {label}: 'type' {ptype!r} "
+            f"is not a known font provider type "
+            f"({', '.join(sorted(FONT_PROVIDER_TYPES))})")
+        return
+
+    def field_error(field, expected, value):
+        errors.append(
+            f"{where}: {name}: font definition {label} {bare}: '{field}' "
+            f"must be {expected}, got {value!r}")
+
+    if bare == "bitmap":
+        if not isinstance(provider.get("file"), str):
+            field_error("file", "a string", provider.get("file"))
+        chars = provider.get("chars")
+        if not isinstance(chars, list):
+            field_error("chars", "a list of strings", chars)
+        else:
+            for cpos, line in enumerate(chars):
+                if not isinstance(line, str):
+                    errors.append(
+                        f"{where}: {name}: font definition {label} bitmap: "
+                        f"'chars'[{cpos}] must be a string, got {line!r}")
+        if not _is_int(provider.get("ascent")):
+            field_error("ascent", "an integer", provider.get("ascent"))
+        if "height" in provider and not _is_int(provider["height"]):
+            field_error("height", "an integer", provider["height"])
+    elif bare == "space":
+        advances = provider.get("advances")
+        if not isinstance(advances, dict):
+            field_error("advances", "an object of numbers", advances)
+        else:
+            for char, width in advances.items():
+                if not _is_number(width):
+                    errors.append(
+                        f"{where}: {name}: font definition {label} space: "
+                        f"'advances'[{char!r}] must be a number, "
+                        f"got {width!r}")
+    elif bare == "ttf":
+        if not isinstance(provider.get("file"), str):
+            field_error("file", "a string", provider.get("file"))
+        if not _is_int(provider.get("size")):
+            field_error("size", "an integer", provider.get("size"))
+        if "oversample" in provider and not _is_int(provider["oversample"]):
+            field_error("oversample", "an integer", provider["oversample"])
+        shift = provider.get("shift")
+        if (not isinstance(shift, list) or len(shift) != 2
+                or any(not _is_int(v) for v in shift)):
+            field_error("shift", "an array of exactly 2 integers", shift)
+        skip = provider.get("skip")
+        if not (isinstance(skip, str) or (
+                isinstance(skip, list)
+                and all(isinstance(s, str) for s in skip))):
+            field_error("skip", "a string or a list of strings", skip)
+    elif bare == "unihex":
+        if not isinstance(provider.get("hex_file"), str):
+            field_error("hex_file", "a string", provider.get("hex_file"))
+        if "size_overrides" in provider:
+            overrides = provider["size_overrides"]
+            if not isinstance(overrides, list):
+                field_error("size_overrides", "a list of objects", overrides)
+            else:
+                for opos, override in enumerate(overrides):
+                    olabel = f"size_overrides[{opos}]"
+                    if not isinstance(override, dict):
+                        errors.append(
+                            f"{where}: {name}: font definition {label} "
+                            f"unihex: {olabel} must be an object, "
+                            f"got {override!r}")
+                        continue
+                    for key in ("from", "to"):
+                        value = override.get(key)
+                        if not isinstance(value, str) or len(value) != 1:
+                            errors.append(
+                                f"{where}: {name}: font definition {label} "
+                                f"unihex: {olabel}: '{key}' must be a "
+                                f"one-character string, got {value!r}")
+                    for key in ("left", "right"):
+                        value = override.get(key)
+                        if not _is_int(value) or not 0 <= value <= 32:
+                            errors.append(
+                                f"{where}: {name}: font definition {label} "
+                                f"unihex: {olabel}: '{key}' must be an "
+                                f"integer between 0 and 32, got {value!r}")
+    elif bare == "reference":
+        if not isinstance(provider.get("id"), str):
+            field_error("id", "a string", provider.get("id"))
+
+
+def check_fonts(where: str, entries: dict) -> None:
+    """Font definitions (issue #135): type-shape only, per the Wiki
+    "Font definition" spec (https://minecraft.wiki/w/Font_definition).
+    The root is an object; "providers", when present, is a list of
+    provider objects (an empty root and an empty providers list pass),
+    each with an optional "filter" object (boolean
+    "uniform"/"jp") and a string "type" whose per-type required fields
+    are checked by _check_font_provider. Reference resolution (bitmap
+    "file" -> shipped texture, "reference" id -> font file, unihex
+    "hex_file" -> archive) is out of scope, like check_models leaves
+    parent/texture resolution out.
+
+    entries: name -> bytes for one pack (zip contents or loose tree).
+    """
+    for name in sorted(entries):
+        if not _is_definition_path(name, "font"):
+            continue
+        parsed = _parse_json(entries[name])
+        if parsed is _UNPARSEABLE:
+            continue  # already reported by check_entry
+        if not isinstance(parsed, dict):
+            errors.append(
+                f"{where}: {name}: font definition root must be an object, "
+                f"got {parsed!r}")
+            continue
+        providers = parsed.get("providers", [])
+        if not isinstance(providers, list):
+            errors.append(
+                f"{where}: {name}: font definition 'providers' must be a "
+                f"list, got {providers!r}")
+            continue
+        for pos, provider in enumerate(providers):
+            _check_font_provider(where, name, pos, provider)
+
+
 def is_animated_mcmeta(name: str, data: bytes) -> bool:
     if not name.lower().endswith(".png.mcmeta"):
         return False
@@ -2191,6 +2367,7 @@ def check_zip(path: str):
         check_atlases(path, entries)
         check_models(path, entries)
         check_blockstates(path, entries)
+        check_fonts(path, entries)
         budget = (budget_entries, pngs, animated)
         return len(names), sum(i.file_size for i in names), sum(i.compress_size for i in names), budget
 
@@ -2279,6 +2456,7 @@ def main() -> int:
     check_atlases("tree", loose_entries)
     check_models("tree", loose_entries)
     check_blockstates("tree", loose_entries)
+    check_fonts("tree", loose_entries)
 
     if not zips:
         errors.append(f"no *.zip found under {root}")
