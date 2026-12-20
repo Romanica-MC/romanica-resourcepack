@@ -103,6 +103,11 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .png.mcmeta has its sibling .png (same path minus .mcmeta) in the
     same pack; an orphan .png.mcmeta whose sibling is absent is an error
     (issue #71)
+  - each .mcmeta is one the client can actually read (issue #141): its
+    lowercased name ends in .png.mcmeta, or its basename is pack.mcmeta
+    (the root one, or an overlay directory's own). The client associates
+    texture metadata by exact name, so any other .mcmeta is dead weight
+    however well-formed its JSON
   - each .png.mcmeta "animation" object is semantically valid against its
     sibling PNG: animation is an object, width/height/frametime are positive
     ints when present, the effective frame size (width defaults to the image
@@ -1665,6 +1670,31 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                     f"integer or an object with index/time, got {entry!r}")
 
 
+def check_mcmeta_names(where: str, entries: dict) -> None:
+    """Every .mcmeta must be one the client reads (issue #141).
+
+    entries: name -> bytes for one pack (zip contents or loose tree).
+
+    The client associates texture metadata by exact name
+    (<texture>.png.mcmeta beside the texture) and reads pack.mcmeta at the
+    pack root (overlay directories may conventionally carry their own).
+    Any other .mcmeta name is never looked up - valid JSON or not - so it
+    is reported as an error instead of silently ignored. Checked on the
+    lowercased name, like the .png.mcmeta checks above.
+    """
+    for name in sorted(entries):
+        lower = name.lower()
+        if not lower.endswith(".mcmeta"):
+            continue
+        if lower.endswith(".png.mcmeta"):
+            continue
+        if lower.rsplit("/", 1)[-1] == "pack.mcmeta":
+            continue
+        errors.append(
+            f"{where}: {name}: stray .mcmeta entry - the client only reads "
+            f"pack.mcmeta and <texture>.png.mcmeta, so this file is never used")
+
+
 # Known minecraft:* item model types (wiki "Items model definition").
 ITEM_MODEL_TYPES = frozenset({
     "minecraft:model", "minecraft:composite", "minecraft:condition",
@@ -2362,6 +2392,7 @@ def check_zip(path: str):
             check_pack_mcmeta(path, entries["pack.mcmeta"], entries)
         check_sounds(path, entries)
         check_png_mcmeta(path, entries)
+        check_mcmeta_names(path, entries)
         check_items(path, entries)
         check_equipment(path, entries)
         check_atlases(path, entries)
@@ -2451,6 +2482,7 @@ def main() -> int:
         check_pack_mcmeta("tree", loose_entries["pack.mcmeta"], loose_entries)
     check_sounds("tree", loose_entries)
     check_png_mcmeta("tree", loose_entries)
+    check_mcmeta_names("tree", loose_entries)
     check_items("tree", loose_entries)
     check_equipment("tree", loose_entries)
     check_atlases("tree", loose_entries)

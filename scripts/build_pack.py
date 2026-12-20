@@ -18,6 +18,12 @@ DESCRIPTION = "Romanica Texture Pack v2.0.11"
 # Conversion leftovers from the packsmc.com converter, an unreferenced font backup,
 # and a pre-1.13 path leftover (the modern entity path is end_crystal/).
 DROP_EXACT = {"pack.credits.txt"}
+# Pre-1.13 texture-metadata leftover: the lit torch texture was renamed
+# redstone_torch_on.png -> redstone_torch.png in 1.13, and
+# redstone_torch.png.mcmeta already ships. The client associates metadata by
+# exact name (<texture>.png.mcmeta), and no redstone_torch_on.png exists in the
+# pack or in modern vanilla, so this file is silently ignored dead weight.
+DROP_EXACT.add("assets/minecraft/textures/block/redstone_torch_on.mcmeta")
 DROP_PREFIXES = (
     "assets/minecraft/.packsmc/",
     "assets/minecraft/font/old font/",
