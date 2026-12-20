@@ -12,6 +12,7 @@ Run: python -m unittest tests.test_release_manifest -v
 import hashlib
 import io
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,25 @@ def captured(fn, *args):
     with redirect_stdout(out):
         rc = fn(*args)
     return rc, out.getvalue()
+
+
+def corrupt_entry_data(path, out, mode="deflate"):
+    """Flip a byte inside the first entry's data, keeping the zip structure.
+
+    mode 'deflate' breaks the compressed stream (zlib.error on read);
+    mode 'stored' changes the payload so its CRC no longer matches.
+    """
+    raw = bytearray(path.read_bytes())
+    namelen, extralen = struct.unpack("<HH", raw[26:30])
+    start = 30 + namelen + extralen
+    if mode == "deflate":
+        compressed = struct.unpack("<I", raw[18:22])[0]
+        offset = start + compressed // 2
+    else:
+        offset = start
+    raw[offset] ^= 0xFF
+    out.write_bytes(bytes(raw))
+    return out
 
 
 class TempZips(unittest.TestCase):
@@ -193,6 +213,40 @@ class VerifyTest(TempZips):
         with self.assertRaises(SystemExit) as cm:
             release_manifest.main(["--verify", str(bad), str(good)])
         self.assertTrue(str(cm.exception).startswith(str(bad)))
+
+    def test_corrupt_deflate_entry_is_a_clean_error(self):
+        good = self.zip("good.zip", [("a.txt", b"romanica " * 200)])
+        bad = corrupt_entry_data(good, self.dir / "bad-deflate.zip")
+        with self.assertRaises(SystemExit) as cm:
+            release_manifest.main(["--verify", str(good), str(bad)])
+        message = str(cm.exception)
+        self.assertTrue(message.startswith(str(bad)), message)
+        self.assertNotIn("Traceback", message)
+        self.assertIn("Error -3", message)
+
+    def test_bad_crc_is_a_clean_error(self):
+        good = self.zip("good.zip", [("a.txt", b"payload")],
+                        compression=zipfile.ZIP_STORED)
+        bad = corrupt_entry_data(good, self.dir / "bad-crc.zip", mode="stored")
+        with self.assertRaises(SystemExit) as cm:
+            release_manifest.main(["--verify", str(good), str(bad)])
+        message = str(cm.exception)
+        self.assertTrue(message.startswith(str(bad)), message)
+        self.assertIn("Bad CRC-32", message)
+
+    def test_non_zip_with_non_ascii_path_does_not_crash_cp1252(self):
+        bad = self.dir / "f\u00e4ke-\u2588.zip"
+        bad.write_bytes(b"not a zip")
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), str(bad)],
+            capture_output=True, timeout=60, env=env)
+        out = proc.stdout.decode("cp1252", errors="replace")
+        err = proc.stderr.decode("cp1252", errors="replace")
+        self.assertEqual(proc.returncode, 1, out + err)
+        self.assertNotIn("Traceback", out + err)
+        shown = str(bad).encode("cp1252", "backslashreplace").decode("cp1252")
+        self.assertIn(shown, err)
 
     def test_hostile_entry_name_does_not_crash_cp1252(self):
         expected = self.zip("expected.zip", [("\u2588.txt", b"old")])

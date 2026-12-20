@@ -22,8 +22,12 @@ import hashlib
 import os
 import sys
 import zipfile
+import zlib
 
-ERRORS = (OSError, zipfile.BadZipFile, RuntimeError, EOFError)
+# zlib.error is not an OSError: a corrupt deflate stream raises it from zf.read.
+ERRORS = (OSError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error)
+
+CHUNK_SIZE = 1024 * 1024
 
 
 def file_entries(path):
@@ -36,20 +40,31 @@ def file_entries(path):
         raise SystemExit(f"{path}: {exc}") from None
 
 
+def _hash_file(path):
+    """(sha1, sha256) hex digests, streamed so a large asset is never held whole."""
+    sha1 = hashlib.sha1()
+    sha256 = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(CHUNK_SIZE), b""):
+            sha1.update(chunk)
+            sha256.update(chunk)
+    return sha1.hexdigest(), sha256.hexdigest()
+
+
 def manifest(path):
     try:
-        with open(path, "rb") as f:
-            raw = f.read()
+        size = os.path.getsize(path)
         with zipfile.ZipFile(path) as zf:
             infos = [info for info in zf.infolist() if not info.is_dir()]
+        sha1, sha256 = _hash_file(path)
     except ERRORS as exc:
         raise SystemExit(f"{path}: {exc}") from None
     print(f"file: {os.path.basename(path)}")
     print(f"entries: {len(infos)}")
-    print(f"zip bytes: {len(raw)}")
+    print(f"zip bytes: {size}")
     print(f"unpacked bytes: {sum(info.file_size for info in infos)}")
-    print(f"sha1: {hashlib.sha1(raw).hexdigest()}")
-    print(f"sha256: {hashlib.sha256(raw).hexdigest()}")
+    print(f"sha1: {sha1}")
+    print(f"sha256: {sha256}")
 
 
 def _group(entries):
