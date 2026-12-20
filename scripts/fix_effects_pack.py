@@ -5,10 +5,11 @@
 
 Input is the release-only EFFECTS asset (MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip
 on the `textures`/`v2.0.1` releases; it is never committed to this tree).
-Same conventions as build_pack.py: sorted entries, fixed 1980 timestamp,
-fixed permissions, ZIP_DEFLATED level 9, and the same known converter-junk
-drops (none occur in the current EFFECTS asset; any drop is printed).
-Only pack.mcmeta changes: Romanica description, max_format reaching 26.4.
+Same conventions as build_pack.py, shared in packzip.py: sorted entries, fixed
+1980 timestamp, fixed permissions, ZIP_DEFLATED level 9, and the same known
+converter-junk drops (none occur in the current EFFECTS asset; any drop is
+printed). Only pack.mcmeta changes: Romanica description, max_format reaching
+26.4.
 
 Format values (Minecraft Wiki, "Pack format" + "Pack.mcmeta"):
   - 26.4 resource pack format is 104.0 (26.3 is 97.1, 26.2 is 88.0), so
@@ -25,29 +26,16 @@ Format values (Minecraft Wiki, "Pack format" + "Pack.mcmeta"):
 import hashlib
 import json
 import sys
-import zipfile
 
+import packzip
+from packzip import FILE_MODE, dropped  # re-exported for tests
 from validate_packs import norm_format
 
 # v2.0.2 was never published, so the first Romanica EFFECTS release keeps it.
 DESCRIPTION = "Romanica EFFECTS Pack v2.0.2"
 
-# Same conversion leftovers build_pack.py drops from the BASE pack.
-DROP_EXACT = {"pack.credits.txt"}
-DROP_PREFIXES = (
-    "assets/minecraft/.packsmc/",
-    "assets/minecraft/font/old font/",
-    "assets/minecraft/textures/entity/endercrystal/",
-)
-
-FIXED_TIME = (1980, 1, 1, 0, 0, 0)
-FILE_MODE = 0o100644
 MAX_FORMAT = [104, 0]  # 26.4 resource pack format 104.0 (26.3 is 97.1)
 LEGACY_FLOOR = 65  # resource formats below this still require supported_formats
-
-
-def dropped(name: str) -> bool:
-    return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
 
 
 def _major(fmt) -> int:
@@ -100,24 +88,7 @@ def fix_mcmeta(raw: bytes) -> bytes:
 
 
 def build(src: str, dst: str) -> None:
-    with zipfile.ZipFile(src) as zin:
-        all_names = zin.namelist()
-        names = sorted(n for n in all_names if not n.endswith("/") and not dropped(n))
-        drops = sorted({n for n in all_names if not n.endswith("/") and dropped(n)})
-        if "pack.mcmeta" not in names:
-            raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
-        if len(names) != len(set(names)):
-            raise SystemExit(f"{src}: duplicate zip entries")
-        data = {n: zin.read(n) for n in names}
-    data["pack.mcmeta"] = fix_mcmeta(data["pack.mcmeta"])
-
-    with zipfile.ZipFile(dst, "w") as zout:
-        for name in names:
-            info = zipfile.ZipInfo(name, date_time=FIXED_TIME)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3
-            info.external_attr = FILE_MODE << 16
-            zout.writestr(info, data[name], compresslevel=9)
+    names, drops = packzip.build(src, dst, fix_mcmeta, refuse_duplicates=True)
 
     for name in drops:
         print(f"dropped: {name}")
