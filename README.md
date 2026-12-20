@@ -9,7 +9,7 @@ Custom textures and sounds for the Romanica server (Java, plus Bedrock through G
 | `resourcepack.zip` | The Java BASE pack, "Romanica Texture Pack v2.0.11" (`min_format` 46 / 1.21.4, `max_format` 104 / 26.4, `supported_formats` [46,104]). Source of record; players receive a release asset (see below). |
 | `scripts/build_pack.py` | Rebuilds `resourcepack.zip` deterministically: sorted entries, fixed timestamps, no converter leftovers. |
 | `scripts/validate_packs.py` | Validates pack structure: JSON/mcmeta parsing, PNG and Ogg well-formedness, zip entry names, `pack.mcmeta` format/overlay/feature sections, `sounds.json` resolution, items/equipment/atlases, blockstates, models and fonts; prints a duplicate/oversize size report. Run it via `scripts/local-check.sh` — GitHub Actions is permanently off (owner, 2026-10-30), so the local check is the gate before every merge/deploy. |
-| `scripts/release_manifest.py` | Prints SHA-1/SHA-256/size manifests for release notes; `--verify` proves a release asset is content-identical to the tree zip. |
+| `scripts/release_manifest.py` | Prints SHA-1/SHA-256/size manifests for release notes; `--verify` proves a release asset is content-identical to the tree zip. Manifest mode also flags a `Romanica_TexturePack_v<X.Y.Z>_<mcversion>_<BASE\|EFFECTS>.zip` name whose version or edition disagrees with the pack's `pack.mcmeta` description (malformed names in that family are reported too; other names are accepted as-is). |
 
 Only the BASE `resourcepack.zip` is committed to the tree. The EFFECTS and Bedrock packs are release assets only, never in this tree (the Bedrock v1-vs-v2 question is investigated in `docs/bedrock-v1-vs-v2.md`).
 
