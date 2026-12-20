@@ -7,14 +7,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 python scripts/validate_packs.py .
 python scripts/build_pack.py resourcepack.zip rebuilt-local.zip
-python - << 'PY'
-import zipfile, sys
-a = zipfile.ZipFile('resourcepack.zip'); b = zipfile.ZipFile('rebuilt-local.zip')
-na = sorted(i.filename for i in a.infolist()); nb = sorted(i.filename for i in b.infolist())
-assert na == nb, f"file list differs: {set(na) ^ set(nb)}"
-diff = [n for n in na if a.read(n) != b.read(n)]
-assert not diff, f"content differs: {diff[:5]}"
-print(f"rebuild content-identical: {len(na)} entries, 0 differences")
-PY
+python scripts/release_manifest.py --verify resourcepack.zip rebuilt-local.zip
 rm -f rebuilt-local.zip
 echo "LOCAL CHECK: ALL GREEN"

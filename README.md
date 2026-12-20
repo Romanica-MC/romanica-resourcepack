@@ -10,6 +10,7 @@ Custom textures and sounds for the Romanica server (Java, plus Bedrock through G
 | `resourcepack-format{1,2,3,4,84}.zip` | Legacy per-format variants. They have a `pack.json` but no `pack.mcmeta`, so Minecraft won't load them as they are. `scripts/validate_packs.py` reports this. |
 | `scripts/build_pack.py` | Rebuilds `resourcepack.zip` deterministically: sorted entries, fixed timestamps, no converter leftovers. |
 | `scripts/validate_packs.py` | Checks that every JSON/mcmeta parses, that every PNG has a valid signature, and that every zip has a root `pack.mcmeta`. Prints a size report. CI runs it on every push and PR. |
+| `scripts/release_manifest.py` | Prints SHA-1/SHA-256/size manifests for release notes; `--verify` proves a release asset is content-identical to the tree zip. |
 
 The zips are committed to the tree, and the same builds are also attached to the `textures` release. The server pushes the pack from its release URL, and the plugin pins its SHA-1. **Changing a served zip therefore needs a matching change to the plugin config (URL + SHA-1).**
 
