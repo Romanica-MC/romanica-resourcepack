@@ -25,19 +25,39 @@ Specs referenced (Minecraft Wiki):
   prefix optional); per-type required fields (directory: string
   source+prefix; single: string resource; paletted_permutations: string
   palette_key, object permutations of strings, list textures of strings
-  (issue #123)).
+  (issue #123)) and every paletted_permutations input must resolve to a
+  texture in the pack (issue #20).
   https://minecraft.wiki/w/Atlas
 """
 import json
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 VALIDATOR = REPO / "scripts" / "validate_packs.py"
+
+
+def make_png(w, h, rgb):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(
+            ">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = (b"\x00" + bytes(rgb) * w) * h
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+TINY_PNG = make_png(1, 1, (255, 0, 255))
+TRIM_PALETTE = "assets/minecraft/textures/trims/color_palettes/trim_palette.png"
+TRIM_AMETHYST = "assets/minecraft/textures/trims/color_palettes/amethyst.png"
+TRIM_HELMET = "assets/minecraft/textures/trims/items/helmet_trim.png"
 
 PACK_MCMETA = json.dumps({"pack": {
     "description": "Romanica Texture Pack v2.0.10",
@@ -376,6 +396,43 @@ class AtlasesDefinitionTest(DefinitionTestCase):
                          **good, "permutations": bad_permutations}]}},
                     ATLASES, "paletted_permutations", "permutations")
 
+    def test_paletted_permutations_unresolved_texture_fails(self):
+        # Issue #20: palette_key, permutation palettes and base textures are
+        # inputs the source derives sprites from; one the pack does not ship
+        # means the source cannot load from this pack.
+        shipped = {TRIM_PALETTE: TINY_PNG, TRIM_AMETHYST: TINY_PNG,
+                   TRIM_HELMET: TINY_PNG}
+        good = {"palette_key": "minecraft:trims/color_palettes/trim_palette",
+                "permutations": {"amethyst":
+                                 "minecraft:trims/color_palettes/amethyst"},
+                "textures": ["minecraft:trims/items/helmet_trim"]}
+        cases = {
+            "palette_key": {**good, "palette_key":
+                            "minecraft:trims/color_palettes/missing"},
+            "permutation": {**good, "permutations": {"amethyst":
+                            "minecraft:trims/color_palettes/missing"}},
+            "base texture": {**good, "textures":
+                             ["minecraft:trims/items/missing_trim"]},
+        }
+        for label, source in cases.items():
+            with self.subTest(label):
+                self.assertFailsWith(
+                    {ATLASES: {"sources": [
+                        {"type": "minecraft:paletted_permutations", **source}]},
+                     **shipped},
+                    ATLASES, "does not resolve")
+
+    def test_palette_at_26_3_palettes_path_resolves(self):
+        # 26.3 moved palette textures to textures/palettes/; the pack range
+        # spans both sides, so both locations resolve.
+        self.assertPasses({
+            ATLASES: {"sources": [
+                {"type": "paletted_permutations",
+                 "palette_key": "minecraft:trims/color_palettes/trim_palette",
+                 "permutations": {}, "textures": []}]},
+            "assets/minecraft/textures/palettes/trims/color_palettes/"
+            "trim_palette.png": TINY_PNG})
+
     def test_shipped_shapes_pass(self):
         self.assertPasses({ATLASES: {"sources": [
             {"type": "minecraft:directory", "source": "block",
@@ -390,11 +447,13 @@ class AtlasesDefinitionTest(DefinitionTestCase):
              "permutations": {"amethyst": "minecraft:trims/color_palettes/amethyst"},
              "textures": ["minecraft:trims/items/helmet_trim"]},
             {"type": "paletted_permutations",
-             "palette_key": "minecraft:palette",
+             "palette_key": "minecraft:trims/color_palettes/trim_palette",
              "permutations": {}, "textures": []},
             {"type": "filter"},
             {"type": "minecraft:unstitch"},
-        ], "extra_root_field": 1}})
+        ], "extra_root_field": 1},
+            TRIM_PALETTE: TINY_PNG, TRIM_AMETHYST: TINY_PNG,
+            TRIM_HELMET: TINY_PNG})
 
     def test_non_minecraft_namespace_checked_the_same_way(self):
         path = "assets/mymod/atlases/foo.json"
