@@ -75,6 +75,13 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     ``directory`` that exists in the pack and a ``min_format`` <=
     ``max_format`` range in the same shapes (legacy ``formats`` accepted
     in place of the range).
+    The features section (``enabled`` array of feature flag identifiers),
+    filter section (mandatory ``block`` array of pattern objects with
+    optional string ``namespace``/``path`` regexes) and language section
+    (language code -> object with string ``name``/``region`` and optional
+    boolean ``bidirectional``) are type-shape checked too; regex validity
+    (Java regex semantics), lang-file existence and unknown keys inside
+    them are out of scope.
     https://minecraft.wiki/w/Pack.mcmeta
   - sounds.json sits at assets/<namespace>/sounds.json (not the ignored
     assets/<namespace>/sounds/sounds.json) and every file it references
@@ -210,6 +217,9 @@ ENTRY_NAME_RE = re.compile(r"[a-z0-9_.\-/]+")
 # Sound event keys are registered by the client as resource locations:
 # optional namespace ([a-z0-9_.-]+) + path ([a-z0-9_./-]+), issue #97.
 SOUND_EVENT_KEY_RE = re.compile(r"(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+")
+# Feature flag identifiers are resource locations too, so they share the
+# same shape (issue #140).
+FEATURE_FLAG_RE = SOUND_EVENT_KEY_RE
 OVERSIZE_PX = 1024
 PBR_SUFFIXES = ("_n.png", "_s.png", "_n.png.mcmeta", "_s.png.mcmeta")
 TOP_ENTRIES = 10
@@ -1261,7 +1271,101 @@ def _check_overlays(where: str, parsed, pack, entries) -> None:
             _check_overlay_entries(where, label, value, entries)
 
 
+def _check_features(where: str, value) -> None:
+    """Validate the optional root features section (wiki: features.enabled)."""
+    if not isinstance(value, dict):
+        errors.append(
+            f"{where}: pack.mcmeta: features must be an object with an "
+            f"'enabled' array of feature flag identifiers, got {value!r}")
+        return
+    enabled = value.get("enabled")
+    if not isinstance(enabled, list):
+        errors.append(
+            f"{where}: pack.mcmeta: features.enabled must be an array of "
+            f"feature flag identifiers, got {enabled!r}")
+        return
+    for index, flag in enumerate(enabled):
+        if not isinstance(flag, str) or not FEATURE_FLAG_RE.fullmatch(flag):
+            errors.append(
+                f"{where}: pack.mcmeta: features.enabled[{index}] must be a "
+                f"feature flag identifier ([namespace:]path with namespace "
+                f"[a-z0-9_.-] and path [a-z0-9_./-]), got {flag!r}")
+
+
+def _check_filter(where: str, value) -> None:
+    """Validate the optional root filter section (wiki: filter.block).
+
+    Pattern objects only need optional string ``namespace``/``path``
+    fields: their regex validity (Java regex semantics) is out of scope,
+    as the client compiles them.
+    """
+    if not isinstance(value, dict):
+        errors.append(
+            f"{where}: pack.mcmeta: filter must be an object with a 'block' "
+            f"array of pattern objects, got {value!r}")
+        return
+    block = value.get("block")
+    if not isinstance(block, list):
+        errors.append(
+            f"{where}: pack.mcmeta: filter.block must be an array of pattern "
+            f"objects, got {block!r}")
+        return
+    for index, pattern in enumerate(block):
+        at = f"filter.block[{index}]"
+        if not isinstance(pattern, dict):
+            errors.append(
+                f"{where}: pack.mcmeta: {at} must be an object with optional "
+                f"'namespace'/'path' regular expressions, got {pattern!r}")
+            continue
+        for field in ("namespace", "path"):
+            if field in pattern and not isinstance(pattern[field], str):
+                errors.append(
+                    f"{where}: pack.mcmeta: {at}.{field} must be a string "
+                    f"regular expression, got {pattern[field]!r}")
+
+
+def _check_language(where: str, value) -> None:
+    """Validate the optional root language section (wiki: language.<code>).
+
+    The client codec requires string ``region`` and ``name`` and defaults
+    ``bidirectional`` to false, so that field is only type-checked when
+    present. Whether each language code has a matching lang file is out
+    of scope.
+    """
+    if not isinstance(value, dict):
+        errors.append(
+            f"{where}: pack.mcmeta: language must be an object keyed by "
+            f"language code, got {value!r}")
+        return
+    for code, entry in value.items():
+        at = f"language.{code}"
+        if not isinstance(entry, dict):
+            errors.append(
+                f"{where}: pack.mcmeta: {at} must be an object with string "
+                f"'name' and 'region' and an optional boolean "
+                f"'bidirectional', got {entry!r}")
+            continue
+        for field in ("name", "region"):
+            if field not in entry:
+                errors.append(f"{where}: pack.mcmeta: {at}.{field} is required")
+            elif not isinstance(entry[field], str):
+                errors.append(
+                    f"{where}: pack.mcmeta: {at}.{field} must be a string, "
+                    f"got {entry[field]!r}")
+        if "bidirectional" in entry and type(entry["bidirectional"]) is not bool:
+            errors.append(
+                f"{where}: pack.mcmeta: {at}.bidirectional must be a boolean, "
+                f"got {entry['bidirectional']!r}")
+
+
 def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
+    """Validate one pack.mcmeta: pack.*, overlays, features, filter, language.
+
+    Type-shape only, per the Wiki "pack.mcmeta" spec
+    (https://minecraft.wiki/w/Pack.mcmeta). Out of scope: regex validity
+    (Java regex semantics) of filter patterns, lang-file existence for
+    language codes, and unknown keys inside each section.
+    """
     parsed = _parse_json(data)
     if parsed is _UNPARSEABLE:
         return
@@ -1348,6 +1452,12 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
             f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
 
     _check_overlays(where, parsed, pack, entries)
+    for section, check in (
+            ("features", _check_features),
+            ("filter", _check_filter),
+            ("language", _check_language)):
+        if section in parsed:
+            check(where, parsed[section])
 
     if lo:
         floor, why = None, ""
