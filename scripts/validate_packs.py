@@ -2200,7 +2200,9 @@ def check_models(where: str, entries: dict) -> None:
     "Model" spec (https://minecraft.wiki/w/Model): the root is an
     object; "parent", "credit" and "gui_light" are strings when
     present; "ambientocclusion" is a boolean when present; "textures"
-    is an object of strings when present; "elements" is an array of
+    is an object whose values are strings or, since 26.1, compounds
+    with a required string "sprite" and an optional boolean
+    "force_translucent" when present; "elements" is an array of
     objects when present, each with "from"/"to" arrays of exactly 3
     numbers when present and "faces" an object when present whose
     values are objects with a string "texture" when present. An empty
@@ -2239,13 +2241,32 @@ def check_models(where: str, entries: dict) -> None:
             if not isinstance(textures, dict):
                 errors.append(
                     f"{where}: {name}: model 'textures' must be an "
-                    f"object of strings, got {textures!r}")
+                    f"object of strings or compounds, got {textures!r}")
             else:
                 for var, value in textures.items():
-                    if not isinstance(value, str):
+                    if isinstance(value, str):
+                        continue
+                    if not isinstance(value, dict):
                         errors.append(
                             f"{where}: {name}: model textures[{var!r}] "
-                            f"must be a string, got {value!r}")
+                            f"must be a string or an object with a string "
+                            f"'sprite', got {value!r}")
+                        continue
+                    if "sprite" not in value:
+                        errors.append(
+                            f"{where}: {name}: model textures[{var!r}]: "
+                            f"missing required 'sprite'")
+                    elif not isinstance(value["sprite"], str):
+                        errors.append(
+                            f"{where}: {name}: model textures[{var!r}]: "
+                            f"'sprite' must be a string, "
+                            f"got {value['sprite']!r}")
+                    if ("force_translucent" in value
+                            and type(value["force_translucent"]) is not bool):
+                        errors.append(
+                            f"{where}: {name}: model textures[{var!r}]: "
+                            f"'force_translucent' must be a boolean, "
+                            f"got {value['force_translucent']!r}")
         if "elements" in parsed:
             elements = parsed["elements"]
             if not isinstance(elements, list):
