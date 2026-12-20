@@ -1,0 +1,116 @@
+pack                                files    zip bytes     unpacked
+resourcepack.zip                     1519   45,970,319   53,329,807
+size budget for resourcepack.zip:
+  duplicate PNGs: 40 groups, 123 extra files, 1,042,882 compressed bytes wasted beyond one copy per group
+    x24 waste 315,583 compressed bytes (329,304 compressed, sha256 745d656e5887): assets/minecraft/textures/block/acacia_hanging_sign.png, assets/minecraft/textures/block/acacia_sign.png, assets/minecraft/textures/block/bamboo_hanging_sign.png, assets/minecraft/textures/block/bamboo_sign.png, assets/minecraft/textures/block/birch_hanging_sign.png, assets/minecraft/textures/block/birch_sign.png, assets/minecraft/textures/block/cherry_hanging_sign.png, assets/minecraft/textures/block/cherry_sign.png, assets/minecraft/textures/block/crimson_hanging_sign.png, assets/minecraft/textures/block/crimson_sign.png, assets/minecraft/textures/block/dark_oak_hanging_sign.png, assets/minecraft/textures/block/dark_oak_sign.png, assets/minecraft/textures/block/jungle_hanging_sign.png, assets/minecraft/textures/block/jungle_sign.png, assets/minecraft/textures/block/mangrove_hanging_sign.png, assets/minecraft/textures/block/mangrove_sign.png, assets/minecraft/textures/block/oak_hanging_sign.png, assets/minecraft/textures/block/oak_sign.png, assets/minecraft/textures/block/pale_oak_hanging_sign.png, assets/minecraft/textures/block/pale_oak_sign.png, assets/minecraft/textures/block/spruce_hanging_sign.png, assets/minecraft/textures/block/spruce_sign.png, assets/minecraft/textures/block/warped_hanging_sign.png, assets/minecraft/textures/block/warped_sign.png
+    x5 waste 139,292 compressed bytes (174,115 compressed, sha256 0c42c3d37e11): assets/minecraft/textures/entity/rabbit/brown.png, assets/minecraft/textures/entity/rabbit/salt.png, assets/minecraft/textures/entity/rabbit/toast.png, assets/minecraft/textures/entity/rabbit/white.png, assets/minecraft/textures/entity/rabbit/white_splotched.png
+    x3 waste 98,852 compressed bytes (148,278 compressed, sha256 def78a3bd964): assets/minecraft/textures/block/command_block_back.png, assets/minecraft/textures/block/command_block_conditional.png, assets/minecraft/textures/block/command_block_front.png
+    x3 waste 72,022 compressed bytes (108,033 compressed, sha256 93f7cd5d28a8): assets/minecraft/textures/block/command_block_back_n.png, assets/minecraft/textures/block/command_block_conditional_n.png, assets/minecraft/textures/block/command_block_front_n.png
+    x2 waste 69,862 compressed bytes (139,724 compressed, sha256 fe3297a32133): assets/minecraft/textures/colormap/foliage.png, assets/minecraft/textures/colormap/grass.png
+    x2 waste 62,464 compressed bytes (124,928 compressed, sha256 a1c7abe3605f): assets/minecraft/textures/entity/guardian.png, assets/minecraft/textures/entity/guardian_elder.png
+    x2 waste 43,303 compressed bytes (86,606 compressed, sha256 f4cdb64c354f): assets/minecraft/textures/block/iron_ore_n.png, assets/minecraft/textures/block/lapis_block_n.png
+    x6 waste 42,175 compressed bytes (50,610 compressed, sha256 774dcd07dce8): assets/minecraft/textures/block/acacia_trapdoor.png, assets/minecraft/textures/block/birch_trapdoor.png, assets/minecraft/textures/block/dark_oak_trapdoor.png, assets/minecraft/textures/block/jungle_trapdoor.png, assets/minecraft/textures/block/oak_trapdoor.png, assets/minecraft/textures/block/spruce_trapdoor.png
+    x4 waste 32,178 compressed bytes (42,904 compressed, sha256 53a8836c7e07): assets/minecraft/textures/block/cut_sandstone.png, assets/minecraft/textures/block/sandstone_bottom.png, assets/minecraft/textures/block/sandstone_top.png, assets/minecraft/textures/block/smooth_sandstone.png
+    x6 waste 19,160 compressed bytes (22,992 compressed, sha256 171dc5138b2f): assets/minecraft/textures/item/acacia_sign.png, assets/minecraft/textures/item/birch_sign.png, assets/minecraft/textures/item/dark_oak_sign.png, assets/minecraft/textures/item/jungle_sign.png, assets/minecraft/textures/item/oak_sign.png, assets/minecraft/textures/item/spruce_sign.png
+    x6 waste 16,615 compressed bytes (19,938 compressed, sha256 97e80d4cd03f): assets/minecraft/textures/item/acacia_boat.png, assets/minecraft/textures/item/birch_boat.png, assets/minecraft/textures/item/dark_oak_boat.png, assets/minecraft/textures/item/jungle_boat.png, assets/minecraft/textures/item/oak_boat.png, assets/minecraft/textures/item/spruce_boat.png
+    x11 waste 13,840 compressed bytes (15,224 compressed, sha256 cb6b87084d5b): assets/minecraft/textures/block/blue_stained_glass_pane_top.png, assets/minecraft/textures/block/cyan_stained_glass_pane_top.png, assets/minecraft/textures/block/green_stained_glass_pane_top.png, assets/minecraft/textures/block/light_blue_stained_glass_pane_top.png, assets/minecraft/textures/block/lime_stained_glass_pane_top.png, assets/minecraft/textures/block/magenta_stained_glass_pane_top.png, assets/minecraft/textures/block/orange_stained_glass_pane_top.png, assets/minecraft/textures/block/purple_stained_glass_pane_top.png, assets/minecraft/textures/block/red_stained_glass_pane_top.png, assets/minecraft/textures/block/white_stained_glass_pane_top.png, assets/minecraft/textures/block/yellow_stained_glass_pane_top.png
+    x3 waste 12,386 compressed bytes (18,579 compressed, sha256 58be1d5b0321): assets/minecraft/textures/block/dropper_front_horizontal.png, assets/minecraft/textures/block/dropper_front_vertical.png, assets/minecraft/textures/block/pumpkin_face_off.png
+    x3 waste 11,556 compressed bytes (17,334 compressed, sha256 3bbefd871771): assets/minecraft/textures/block/diamond_ore_n.png, assets/minecraft/textures/block/gold_block_n.png, assets/minecraft/textures/block/gold_ore_n.png
+    x2 waste 11,195 compressed bytes (22,390 compressed, sha256 99ea3c72b079): assets/minecraft/textures/block/dispenser_front_horizontal.png, assets/minecraft/textures/block/dispenser_front_vertical.png
+    x5 waste 11,044 compressed bytes (13,805 compressed, sha256 cfe329e1ab8d): assets/minecraft/textures/block/chiseled_quartz_block_top.png, assets/minecraft/textures/block/quartz_pillar_top.png, assets/minecraft/textures/block/red_sandstone_bottom.png, assets/minecraft/textures/block/red_sandstone_top.png, assets/minecraft/textures/block/tb/cblanco.png
+    x3 waste 10,630 compressed bytes (15,945 compressed, sha256 4ceeaef0822d): assets/minecraft/textures/block/dark_prismarine_n.png, assets/minecraft/textures/block/lapis_ore_n.png, assets/minecraft/textures/block/spruce_planks_n.png
+    x2 waste 9,637 compressed bytes (19,274 compressed, sha256 f974a446c1a5): assets/minecraft/textures/block/smooth_stone.png, assets/minecraft/textures/block/smooth_stone_slab_top.png
+    x2 waste 9,346 compressed bytes (18,692 compressed, sha256 a232b243b6ba): assets/minecraft/textures/block/blue_orchid.png, assets/minecraft/textures/block/cornflower.png
+    x2 waste 7,915 compressed bytes (15,830 compressed, sha256 76f23fa68513): assets/minecraft/textures/block/crafting_table_front.png, assets/minecraft/textures/block/crafting_table_side.png
+    x2 waste 5,991 compressed bytes (11,982 compressed, sha256 bdadd484017d): assets/minecraft/textures/item/leather_helmet.png, assets/minecraft/textures/item/leather_helmet_overlay.png
+    x2 waste 4,288 compressed bytes (8,576 compressed, sha256 f508e6880d99): assets/minecraft/textures/block/lily_of_the_valley.png, assets/minecraft/textures/block/oxeye_daisy.png
+    x2 waste 4,270 compressed bytes (8,540 compressed, sha256 2ae27aea8730): assets/minecraft/textures/item/blue_dye.png, assets/minecraft/textures/item/lapis_lazuli.png
+    x2 waste 3,222 compressed bytes (6,444 compressed, sha256 6c51f1026c04): assets/minecraft/textures/item/leather_chestplate.png, assets/minecraft/textures/item/leather_chestplate_overlay.png
+    x2 waste 2,424 compressed bytes (4,848 compressed, sha256 359711865075): assets/minecraft/textures/block/quartz_pillar.png, assets/minecraft/textures/block/quartz_pillar_side.png
+    x2 waste 1,788 compressed bytes (3,576 compressed, sha256 4b13426eaf5f): assets/minecraft/textures/gui/sprites/icon/ping_4.png, assets/minecraft/textures/gui/sprites/server_list/ping_4.png
+    x2 waste 1,723 compressed bytes (3,446 compressed, sha256 25131b25e792): assets/minecraft/textures/gui/sprites/icon/ping_3.png, assets/minecraft/textures/gui/sprites/server_list/ping_3.png
+    x2 waste 1,653 compressed bytes (3,306 compressed, sha256 4fd413765d29): assets/minecraft/textures/gui/sprites/icon/ping_2.png, assets/minecraft/textures/gui/sprites/server_list/ping_2.png
+    x2 waste 1,624 compressed bytes (3,248 compressed, sha256 a859f20eb296): assets/minecraft/textures/gui/sprites/icon/ping_5.png, assets/minecraft/textures/gui/sprites/server_list/ping_5.png
+    x2 waste 1,560 compressed bytes (3,120 compressed, sha256 e510a23c70be): assets/minecraft/textures/gui/sprites/icon/ping_1.png, assets/minecraft/textures/gui/sprites/server_list/ping_1.png
+    x19 waste 1,368 compressed bytes (1,444 compressed, sha256 abddd7b31fb4): assets/minecraft/textures/gui/sprites/hud/heart/absorbing_full.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_full_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_half.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_half_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_hardcore_full.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_hardcore_full_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_hardcore_half.png, assets/minecraft/textures/gui/sprites/hud/heart/absorbing_hardcore_half_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/vehicle_container.png, assets/minecraft/textures/gui/sprites/hud/heart/vehicle_full.png, assets/minecraft/textures/gui/sprites/hud/heart/vehicle_half.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_full.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_full_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_half.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_half_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_hardcore_full.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_hardcore_full_blinking.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_hardcore_half.png, assets/minecraft/textures/gui/sprites/hud/heart/withered_hardcore_half_blinking.png
+    x7 waste 1,236 compressed bytes (1,442 compressed, sha256 fc50c9368046): assets/minecraft/textures/block/tb/fblanco_s.png, assets/minecraft/textures/block/tb/fblancocaseton_s.png, assets/minecraft/textures/block/tb/fgris35_s.png, assets/minecraft/textures/block/tb/fgrisc_s.png, assets/minecraft/textures/block/tb/fgrisccaseton_s.png, assets/minecraft/textures/block/tb/fgriso_s.png, assets/minecraft/textures/block/tb/fgrisocaseton_s.png
+    x2 waste 1,229 compressed bytes (2,458 compressed, sha256 aa101550ef7d): assets/minecraft/textures/block/acacia_planks_n.png, assets/minecraft/textures/block/jungle_planks_n.png
+    x3 waste 410 compressed bytes (615 compressed, sha256 556d4d587f41): assets/minecraft/textures/block/gray_wool_s.png, assets/minecraft/textures/block/jungle_planks_s.png, assets/minecraft/textures/block/red_nether_bricks_s.png
+    x3 waste 380 compressed bytes (570 compressed, sha256 9b05d70f9e42): assets/minecraft/textures/block/birch_planks_s.png, assets/minecraft/textures/block/dark_prismarine_s.png, assets/minecraft/textures/block/gold_block_s.png
+    x5 waste 308 compressed bytes (385 compressed, sha256 575b99482fa9): assets/minecraft/textures/gui/sprites/widget/locked_button_disabled.png, assets/minecraft/textures/gui/sprites/widget/locked_button_highlighted.png, assets/minecraft/textures/gui/sprites/widget/unlocked_button.png, assets/minecraft/textures/gui/sprites/widget/unlocked_button_disabled.png, assets/minecraft/textures/gui/sprites/widget/unlocked_button_highlighted.png
+    x2 waste 122 compressed bytes (244 compressed, sha256 b6250cfc045c): assets/minecraft/textures/gui/sprites/recipe_book/button.png, assets/minecraft/textures/gui/sprites/recipe_book/button_highlighted.png
+    x2 waste 79 compressed bytes (158 compressed, sha256 915015f999de): assets/minecraft/textures/gui/sprites/hud/jump_bar_background.png, assets/minecraft/textures/gui/sprites/hud/jump_bar_progress.png
+    x2 waste 76 compressed bytes (152 compressed, sha256 feb59709c25c): assets/minecraft/textures/gui/sprites/hud/crosshair_attack_indicator_background.png, assets/minecraft/textures/gui/sprites/hud/crosshair_attack_indicator_progress.png
+    x2 waste 76 compressed bytes (152 compressed, sha256 d5c979adb96e): assets/minecraft/textures/gui/sprites/hud/hotbar_attack_indicator_background.png, assets/minecraft/textures/gui/sprites/hud/hotbar_attack_indicator_progress.png
+  oversize PNGs (>= 1024px either dimension): 52 files, 29,006,643 compressed bytes
+    static: 32 files, 23,071,086 compressed bytes
+    animated: 20 files, 5,935,557 compressed bytes
+    1024x1024 static 1,796,294 compressed bytes assets/minecraft/textures/gui/title/background/panorama_5.png
+    1024x1024 static 1,630,740 compressed bytes assets/minecraft/textures/gui/title/background/panorama_2.png
+    1024x1024 static 1,612,681 compressed bytes assets/minecraft/textures/gui/title/background/panorama_0.png
+    1024x1024 static 1,576,149 compressed bytes assets/minecraft/textures/gui/title/background/panorama_1.png
+    1024x1024 static 1,565,796 compressed bytes assets/minecraft/textures/gui/title/background/panorama_3.png
+    1024x1024 static 1,361,573 compressed bytes assets/minecraft/textures/gui/title/background/panorama_4.png
+    128x8192 animated 1,287,459 compressed bytes assets/minecraft/textures/block/lava_flow.png
+    1024x1024 static 1,198,579 compressed bytes assets/minecraft/textures/gui/container/beacon.png
+    1024x1024 static 936,953 compressed bytes assets/minecraft/textures/gui/container/horse.png
+    1024x1024 static 891,243 compressed bytes assets/minecraft/textures/gui/container/creative_inventory/tab_items.png
+    1024x1024 static 889,521 compressed bytes assets/minecraft/textures/gui/container/creative_inventory/tab_item_search.png
+    1024x1024 static 850,498 compressed bytes assets/minecraft/textures/gui/container/anvil.png
+    128x8576 animated 834,868 compressed bytes assets/minecraft/textures/block/water_flow.png
+    1024x1024 static 826,720 compressed bytes assets/minecraft/textures/gui/title/mojang.png
+    1024x1024 static 688,031 compressed bytes assets/minecraft/textures/gui/container/hopper.png
+    1024x1024 static 679,869 compressed bytes assets/minecraft/textures/gui/container/villager.png
+    1024x1024 static 679,085 compressed bytes assets/minecraft/textures/gui/container/creative_inventory/tab_inventory.png
+    64x4096 animated 642,983 compressed bytes assets/minecraft/textures/block/portal.png
+    64x8192 animated 608,063 compressed bytes assets/minecraft/textures/block/soul_sand.png
+    1024x1024 static 590,753 compressed bytes assets/minecraft/textures/gui/book.png
+    1024x1024 static 583,247 compressed bytes assets/minecraft/textures/gui/container/enchanting_table.png
+    1024x1024 static 548,846 compressed bytes assets/minecraft/textures/gui/container/generic_54.png
+    1024x1024 static 536,849 compressed bytes assets/minecraft/textures/gui/container/creative_inventory/tabs.png
+    1024x1024 static 535,508 compressed bytes assets/minecraft/textures/gui/container/inventory.png
+    1024x1024 static 525,020 compressed bytes assets/minecraft/textures/gui/container/brewing_stand.png
+    1024x1024 static 487,442 compressed bytes assets/minecraft/textures/gui/container/furnace.png
+    1024x1024 static 467,947 compressed bytes assets/minecraft/textures/gui/container/crafting_table.png
+    64x4096 animated 462,779 compressed bytes assets/minecraft/textures/block/redstone_lamp_on.png
+    1024x512 static 460,773 compressed bytes assets/minecraft/textures/environment/moon_phases.png
+    64x4096 animated 438,595 compressed bytes assets/minecraft/textures/block/lava_still.png
+    1024x1024 static 436,011 compressed bytes assets/minecraft/textures/gui/container/dispenser.png
+    64x11520 animated 432,999 compressed bytes assets/minecraft/textures/item/clock.png
+    64x4096 animated 322,685 compressed bytes assets/minecraft/textures/block/water_still.png
+    1024x1024 static 308,549 compressed bytes assets/minecraft/textures/gui/title/minecraft.png
+    1024x1024 static 292,341 compressed bytes assets/minecraft/textures/environment/sun.png
+    64x3072 animated 239,605 compressed bytes assets/minecraft/textures/block/enchanting_table_top.png
+    64x4992 animated 176,691 compressed bytes assets/minecraft/textures/item/golden_apple.png
+    64x11520 animated 116,486 compressed bytes assets/minecraft/textures/item/compass.png
+    64x3456 animated 80,998 compressed bytes assets/minecraft/textures/block/repeater_on.png
+    64x1024 animated 60,738 compressed bytes assets/minecraft/textures/block/fire_0.png
+    64x1024 animated 60,608 compressed bytes assets/minecraft/textures/block/fire_1.png
+    64x2048 animated 57,035 compressed bytes assets/minecraft/textures/block/short_grass.png
+    64x1024 animated 52,929 compressed bytes assets/minecraft/textures/item/blaze_powder.png
+    1024x1024 static 41,122 compressed bytes assets/minecraft/textures/font/unicode_page_30.png
+    64x3072 animated 27,624 compressed bytes assets/minecraft/textures/block/enchanting_table_side.png
+    1024x1024 static 22,825 compressed bytes assets/minecraft/textures/gui/resource_packs.png
+    1024x1024 static 20,176 compressed bytes assets/minecraft/textures/gui/server_selection.png
+    1024x1024 static 19,361 compressed bytes assets/minecraft/textures/gui/world_selection.png
+    64x2560 animated 18,875 compressed bytes assets/minecraft/textures/block/torch.png
+    64x1024 animated 10,624 compressed bytes assets/minecraft/textures/item/blaze_rod.png
+    1024x1024 static 10,584 compressed bytes assets/minecraft/textures/font/unicode_page_00.png
+    32x2592 animated 2,913 compressed bytes assets/minecraft/textures/block/redstone_torch.png
+  PBR maps (_n/_s): 112 entries, 1,000,705 compressed bytes, 1,003,975 unpacked bytes
+  largest entries by compressed size:
+    1,796,294 compressed bytes assets/minecraft/textures/gui/title/background/panorama_5.png
+    1,630,740 compressed bytes assets/minecraft/textures/gui/title/background/panorama_2.png
+    1,612,681 compressed bytes assets/minecraft/textures/gui/title/background/panorama_0.png
+    1,576,149 compressed bytes assets/minecraft/textures/gui/title/background/panorama_1.png
+    1,565,796 compressed bytes assets/minecraft/textures/gui/title/background/panorama_3.png
+    1,361,573 compressed bytes assets/minecraft/textures/gui/title/background/panorama_4.png
+    1,287,459 compressed bytes assets/minecraft/textures/block/lava_flow.png
+    1,198,579 compressed bytes assets/minecraft/textures/gui/container/beacon.png
+    936,953 compressed bytes assets/minecraft/textures/gui/container/horse.png
+    891,243 compressed bytes assets/minecraft/textures/gui/container/creative_inventory/tab_items.png
+loose json/mcmeta/png/ogg files checked: 0
+1 zip(s), 0 error(s), 0 warning(s)
+entries: 1519
+differences: 0
+LOCAL CHECK: ALL GREEN
