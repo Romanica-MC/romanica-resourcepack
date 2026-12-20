@@ -6,13 +6,14 @@ Custom textures and sounds for the Romanica server (Java, plus Bedrock through G
 
 | File | What it is |
 | --- | --- |
-| `resourcepack.zip` | The Java BASE pack, "Romanica Texture Pack v2.0.11" (`min_format` 46 / 1.21.4, `max_format` 104 / 26.4). Source of record; the server serves the release asset (see below). |
-| `resourcepack-format{1,2,3,4,84}.zip` | Legacy per-format variants. They have a `pack.json` but no `pack.mcmeta`, so Minecraft won't load them as they are. `scripts/validate_packs.py` reports this. |
+| `resourcepack.zip` | The Java BASE pack, "Romanica Texture Pack v2.0.11" (`min_format` 46 / 1.21.4, `max_format` 104 / 26.4, `supported_formats` [46,104]). Source of record; players receive a release asset (see below). |
 | `scripts/build_pack.py` | Rebuilds `resourcepack.zip` deterministically: sorted entries, fixed timestamps, no converter leftovers. |
-| `scripts/validate_packs.py` | Checks that every JSON/mcmeta parses, that every PNG has a valid signature, and that every zip has a root `pack.mcmeta`. Prints a size report. CI runs it on every push and PR. |
+| `scripts/validate_packs.py` | Validates pack structure: JSON/mcmeta parsing, PNG and Ogg well-formedness, zip entry names, `pack.mcmeta` format/overlay/feature sections, `sounds.json` resolution, items/equipment/atlases, blockstates, models and fonts; prints a duplicate/oversize size report. Run it via `scripts/local-check.sh` — GitHub Actions is permanently off (owner, 2026-10-30), so the local check is the gate before every merge/deploy. |
 | `scripts/release_manifest.py` | Prints SHA-1/SHA-256/size manifests for release notes; `--verify` proves a release asset is content-identical to the tree zip. |
 
-The zips are committed to the tree, and the same builds are also attached to the `textures` release. The server pushes the pack from its release URL, and the plugin pins its SHA-1. **Changing a served zip therefore needs a matching change to the plugin config (URL + SHA-1).**
+Only the BASE `resourcepack.zip` is committed to the tree. The EFFECTS and Bedrock packs are release assets only, never in this tree (the Bedrock v1-vs-v2 question is investigated in `docs/bedrock-v1-vs-v2.md`).
+
+BASE distribution is the immutable versioned releases (`v2.0.9` is the latest cut), each with its own tag and Romanica-named asset. The mutable `textures` release is legacy: it holds older BASE, EFFECTS, Bedrock and LEGACY uploads, and its URLs silently change if an asset is re-uploaded, so never overwrite or delete assets there. The plugin config points `resource_pack.external-url` at a release asset and resolves its SHA-1 at runtime, caching it. **Changing a served zip therefore needs a matching change to the plugin config (URL + SHA-1)**, filed in RomanicaPlugin.
 
 ## Rebuild and check
 
@@ -20,17 +21,16 @@ The zips are committed to the tree, and the same builds are also attached to the
 python3 scripts/build_pack.py resourcepack.zip resourcepack.new.zip
 mv resourcepack.new.zip resourcepack.zip
 python3 scripts/validate_packs.py
+scripts/local-check.sh   # validate + rebuild + per-entry content compare
 sha1sum resourcepack.zip   # put this in the plugin config with the new URL
 ```
 
-Running `build_pack.py` on its own output gives the same bytes, so the SHA-1 only changes when the content does.
+`build_pack.py` on its own output is content-identical per entry and in the file list, so the SHA-1 only changes when the content does. The zip bytes can still differ across Python/zlib builds; `scripts/local-check.sh` therefore compares per-entry content, not raw bytes (`scripts/release_manifest.py --verify` is the same proof for a release asset).
 
-The BASE pack ships as the immutable [v2.0.9 release](../../releases/tag/v2.0.9) (`Romanica_TexturePack_v2.0.9_26.2_BASE.zip`, SHA-1 139e8dd47d62342b74b4b4e525affb7521e583bf) — cut from this tree's `resourcepack.zip`, which is the single source. The Bedrock packs (`ImperiumMC_Bedrock_v1/v2.zip`) and the EFFECTS pack exist only as release assets, not in this tree (see the Bedrock v1-vs-v2 open issue).
+## Tree, release, served
 
-## Tree zip vs the served pack
+- **Tree (source of record):** `resourcepack.zip` self-describes v2.0.11, `min_format` [46,0] (1.21.4) to `max_format` [104,0] (26.4), `supported_formats` [46,104] (`scripts/build_pack.py` `DESCRIPTION`/`MIN_FORMAT`/`MAX_FORMAT`; `docs/resourcepack-26.4-prep.md`). It is **unpublished**: no v2.0.10 or v2.0.11 release has been cut.
+- **Latest cut release:** the immutable [v2.0.9 release](../../releases/tag/v2.0.9) (`Romanica_TexturePack_v2.0.9_26.2_BASE.zip`, SHA-1 139e8dd47d62342b74b4b4e525affb7521e583bf, 48,798,961 B).
+- **Served:** the RomanicaPlugin config points `resource_pack.external-url` at the v2.0.9 asset today. Repointing it (URL + SHA-1) to the next release is the cross-repo follow-up after a cut; the live server URL is set outside this repo (plugin config / `server.properties`).
 
-The plugin pushes the **release asset** (`resource_pack.external-url` in its config,
-`.../releases/download/textures/ImperiumMC_TexturePack_v2.0.8_26.2_BASE.zip`), whose SHA-1
-it resolves at runtime and caches — `resourcepack.zip` in this tree is the **source of
-record**, not what players download. Cutting a versioned `v2.0.8` release from this branch
-and repointing the plugin config is the open follow-up (review pass-1 rec 4).
+Cutting a release is an owner decision. Release assets are immutable: never re-upload, replace or delete an asset on an existing tag.

@@ -4,7 +4,7 @@
 The real EFFECTS zip is a release-only asset and is never committed, so every
 fixture here is a synthetic zip built in a temp dir. MAX_FORMAT is the single
 format knob: the post-fix self-check must prove admission of the configured
-target, not of a hardcoded 26.3 major.
+target, not of a hardcoded major.
 
 Run: python -m unittest tests.test_fix_effects_pack
 """
@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import fix_effects_pack  # noqa: E402
+import validate_packs  # noqa: E402
 
 MCMETA = json.dumps({"pack": {
     "pack_format": 88,
@@ -78,6 +79,8 @@ class FixMcmetaTest(unittest.TestCase):
         out = json.loads(fix_effects_pack.fix_mcmeta(MCMETA))["pack"]
         self.assertEqual(out["description"], fix_effects_pack.DESCRIPTION)
         self.assertEqual(out["max_format"], fix_effects_pack.MAX_FORMAT)
+        self.assertEqual(out["min_format"], [88, 0])
+        self.assertNotIn("supported_formats", out)
 
     def test_removes_supported_formats_at_or_above_legacy_floor(self):
         raw = mcmeta({
@@ -173,18 +176,29 @@ class FixMcmetaTest(unittest.TestCase):
         self.assertEqual(out["supported_formats"]["min_inclusive"], 46)
 
 
+class ConfiguredTargetTest(unittest.TestCase):
+    def test_max_format_is_the_validator_known_ceiling(self):
+        # One target: the patcher's ceiling and validate_packs' KNOWN_MAX_*
+        # move together, so the patcher can never silently lag the validator.
+        self.assertEqual(fix_effects_pack.MAX_FORMAT,
+                         [validate_packs.KNOWN_MAX_MAJOR, validate_packs.KNOWN_MAX_MINOR])
+
+
 class PostFixCheckTest(unittest.TestCase):
-    def test_check_proves_admission_of_max_format_not_hardcoded_97(self):
-        # MAX_FORMAT is the single knob. A future target above 97 with a floor
-        # above 97 must still pass the self-check: the old hardcoded
-        # `min <= 97 <= max` rejects metadata that is admissible at the target.
-        raw = mcmeta({"description": "old", "min_format": [98, 0], "max_format": [97, 1]})
-        with mock.patch.object(fix_effects_pack, "MAX_FORMAT", [104, 0]):
+    def test_check_proves_admission_of_max_format_not_a_hardcoded_target(self):
+        # MAX_FORMAT is the single knob. A future target above the current one
+        # with a floor at that target must still pass the self-check: a
+        # hardcoded `min <= <old target> <= max` would reject admissible
+        # metadata.
+        target = [fix_effects_pack._major(fix_effects_pack.MAX_FORMAT) + 7, 0]
+        raw = mcmeta({"description": "old", "min_format": target, "max_format": [97, 1]})
+        with mock.patch.object(fix_effects_pack, "MAX_FORMAT", target):
             out = fix_effects_pack.fix_mcmeta(raw)
-        self.assertEqual(json.loads(out)["pack"]["max_format"], [104, 0])
+        self.assertEqual(json.loads(out)["pack"]["max_format"], target)
 
     def test_check_still_rejects_a_floor_above_max_format(self):
-        raw = mcmeta({"description": "old", "min_format": [98, 0], "max_format": [97, 1]})
+        above = fix_effects_pack._major(fix_effects_pack.MAX_FORMAT) + 1
+        raw = mcmeta({"description": "old", "min_format": [above, 0], "max_format": [97, 1]})
         with self.assertRaises(AssertionError):
             fix_effects_pack.fix_mcmeta(raw)
 
