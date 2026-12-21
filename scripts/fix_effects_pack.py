@@ -43,7 +43,7 @@ def _major(fmt) -> int:
     return fmt[0] if isinstance(fmt, list) else fmt
 
 
-def _min_major(fmt) -> int:
+def _min_format(fmt):
     # The format-shape rule itself lives in validate_packs.norm_format
     # (issue #65); anything it rejects is refused rather than guessed at.
     normed = norm_format(fmt)
@@ -52,7 +52,11 @@ def _min_major(fmt) -> int:
             f"pack.mcmeta: min_format {fmt!r} is not an integer or "
             "[major, minor] integer array; refusing to guess"
         )
-    return normed[0]
+    return normed
+
+
+def _min_major(fmt) -> int:
+    return _min_format(fmt)[0]
 
 
 def fix_mcmeta(raw: bytes) -> bytes:
@@ -74,16 +78,21 @@ def fix_mcmeta(raw: bytes) -> bytes:
 
     pack["description"] = DESCRIPTION
     pack["max_format"] = MAX_FORMAT
-    min_major = _min_major(pack["min_format"])
-    if min_major < LEGACY_FLOOR:
-        pack["supported_formats"] = {"min_inclusive": min_major, "max_inclusive": _major(MAX_FORMAT)}
+    min_format = _min_format(pack["min_format"])
+    max_format = norm_format(MAX_FORMAT, is_max=True)
+    if min_format[:2] > max_format[:2]:
+        raise SystemExit(
+            f"pack.mcmeta: min_format {pack['min_format']!r} is greater than "
+            f"max_format {MAX_FORMAT!r}; refusing to write an inconsistent range"
+        )
+    if min_format[0] < LEGACY_FLOOR:
+        pack["supported_formats"] = {"min_inclusive": min_format[0], "max_inclusive": _major(MAX_FORMAT)}
     else:
         pack.pop("supported_formats", None)
 
     out = json.dumps(parsed, indent=2).encode("utf-8")
     check = json.loads(out)["pack"]
     assert check["description"] == DESCRIPTION
-    assert _major(check["min_format"]) <= _major(MAX_FORMAT) <= _major(check["max_format"])
     return out
 
 

@@ -199,8 +199,21 @@ class PostFixCheckTest(unittest.TestCase):
     def test_check_still_rejects_a_floor_above_max_format(self):
         above = fix_effects_pack._major(fix_effects_pack.MAX_FORMAT) + 1
         raw = mcmeta({"description": "old", "min_format": [above, 0], "max_format": [97, 1]})
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(SystemExit) as cm:
             fix_effects_pack.fix_mcmeta(raw)
+        self.assertIn("min_format", str(cm.exception))
+        self.assertIn("max_format", str(cm.exception))
+
+    def test_check_rejects_a_floor_above_max_format_at_equal_major(self):
+        # Same major as MAX_FORMAT but a higher minor: a major-only
+        # comparison accepted it and wrote min > max (issue #177), which
+        # validate_packs.check_pack_mcmeta treats as an inconsistent range.
+        floor = [fix_effects_pack.MAX_FORMAT[0], fix_effects_pack.MAX_FORMAT[1] + 5]
+        raw = mcmeta({"description": "old", "min_format": floor, "max_format": [97, 1]})
+        with self.assertRaises(SystemExit) as cm:
+            fix_effects_pack.fix_mcmeta(raw)
+        self.assertIn("min_format", str(cm.exception))
+        self.assertIn("max_format", str(cm.exception))
 
 
 class BuildTest(unittest.TestCase):
@@ -275,6 +288,18 @@ class BuildTest(unittest.TestCase):
         write_zip(src, [("assets/minecraft/pack.mcmeta", MCMETA)])
         with self.assertRaises(SystemExit):
             quiet_build(src, dst)
+
+    def test_inconsistent_range_writes_no_output(self):
+        # min_format [104, 5] is above MAX_FORMAT [104, 0] (issue #177):
+        # the refusal must happen before any output file is written.
+        src, dst = self.dir / "in.zip", self.dir / "out.zip"
+        floor = [fix_effects_pack.MAX_FORMAT[0], fix_effects_pack.MAX_FORMAT[1] + 5]
+        write_zip(src, [("pack.mcmeta",
+                        mcmeta({"description": "old", "min_format": floor}))])
+        with self.assertRaises(SystemExit) as cm:
+            quiet_build(src, dst)
+        self.assertIn("min_format", str(cm.exception))
+        self.assertFalse(dst.exists())
 
 
 if __name__ == "__main__":
