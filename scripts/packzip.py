@@ -12,6 +12,7 @@ fix_effects_pack.fix_mcmeta) and passes it to build(); CLI shapes and stdout
 stay in the scripts.
 """
 import zipfile
+import zlib
 
 # Conversion leftovers from the packsmc.com converter, an unreferenced font backup,
 # and a pre-1.13 path leftover (the modern entity path is end_crystal/).
@@ -69,32 +70,45 @@ def dropped(name: str) -> bool:
 
 
 def read_entries(src: str, *, refuse_duplicates: bool = False):
-    """(sorted kept names, {name: bytes}, sorted dropped names) from src.
+    """(sorted kept (name, bytes) entries, sorted dropped names) from src.
 
     Directory entries are ignored. Refuses a zip with no pack.mcmeta at the
-    root, and optionally duplicate file entries (fix_effects does; build_pack
-    does not).
+    root, and optionally duplicate file entries (both build_pack and
+    fix_effects do). Every occurrence of a duplicated name keeps its own
+    payload, in source order.
     """
     with zipfile.ZipFile(src) as zin:
-        all_names = zin.namelist()
-        names = sorted(n for n in all_names if not n.endswith("/") and not dropped(n))
-        drops = sorted({n for n in all_names if not n.endswith("/") and dropped(n)})
+        # Sorting ZipInfos (not names) keeps duplicate occurrences in source
+        # order, and reading by ZipInfo reads that occurrence, not the last one.
+        infos = sorted(
+            (i for i in zin.infolist() if not i.filename.endswith("/")),
+            key=lambda i: i.filename,
+        )
+        names = [i.filename for i in infos if not dropped(i.filename)]
+        drops = sorted({i.filename for i in infos if dropped(i.filename)})
         if "pack.mcmeta" not in names:
             raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
         if refuse_duplicates and len(names) != len(set(names)):
             raise SystemExit(f"{src}: duplicate zip entries")
-        data = {n: zin.read(n) for n in names}
-    return names, data, drops
+        entries = []
+        for info in infos:
+            if dropped(info.filename):
+                continue
+            try:
+                entries.append((info.filename, zin.read(info)))
+            except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError) as exc:
+                raise SystemExit(f"{src}: cannot read zip entry {info.filename}: {exc}") from None
+    return entries, drops
 
 
-def write_zip(dst: str, names, data) -> None:
+def write_zip(dst: str, entries) -> None:
     with zipfile.ZipFile(dst, "w") as zout:
-        for name in names:
+        for name, payload in entries:
             info = zipfile.ZipInfo(name, date_time=FIXED_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             info.external_attr = FILE_MODE << 16
-            zout.writestr(info, data[name], compresslevel=9)
+            zout.writestr(info, payload, compresslevel=9)
 
 
 def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False):
@@ -102,7 +116,10 @@ def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False):
 
     Returns (kept names, dropped names) so a caller can report them.
     """
-    names, data, drops = read_entries(src, refuse_duplicates=refuse_duplicates)
-    data["pack.mcmeta"] = transform(data["pack.mcmeta"])
-    write_zip(dst, names, data)
-    return names, drops
+    entries, drops = read_entries(src, refuse_duplicates=refuse_duplicates)
+    entries = [
+        (name, transform(payload) if name == "pack.mcmeta" else payload)
+        for name, payload in entries
+    ]
+    write_zip(dst, entries)
+    return [name for name, _ in entries], drops
