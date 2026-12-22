@@ -15,6 +15,7 @@ runbook links to them rather than duplicating them:
 
 - BASE prep: [`docs/resourcepack-26.4-prep.md`](resourcepack-26.4-prep.md)
 - EFFECTS notes: [`docs/effects-26.4-release-notes.md`](effects-26.4-release-notes.md)
+- Version -> format table and `pack.mcmeta` field rules: [`docs/pack-formats.md`](pack-formats.md)
 - Cross-repo follow-ups: [`docs/BACKLOG.md`](BACKLOG.md) §2-O1, §2-O2, §3-C1, §3-C3
 
 ## 1. Common preconditions (both editions)
