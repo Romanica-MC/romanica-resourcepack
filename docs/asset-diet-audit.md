@@ -1,17 +1,23 @@
-# Asset diet audit — `resourcepack.zip` (2026-12-13)
+# Asset diet audit — `resourcepack.zip` (historical snapshot, 2026-12-13)
 
-Audit of the pass-1 code review's rec-6 asset-diet items against the **current** tree zip,
+> **Historical snapshot.** The numbers below describe the v2.0.10 tree zip audited on
+> 2026-12-13 at `595eac6`, before the drop list was applied in `b1328c7`. They are kept as
+> the record of that audit, not as the current pack identity. For the current identity run
+> `python scripts/release_manifest.py resourcepack.zip`; do not compare its output to the
+> numbers below.
+
+Audit of the pass-1 code review's rec-6 asset-diet items against the tree zip of the time,
 not the review's snapshot. Nothing was removed from the pack in this change; this document
 plus the drop list at the bottom is the deliverable, ready to apply in `scripts/build_pack.py`
-now that the BASE-metadata change has landed (v2.0.10 ships `supported_formats`).
+now that the BASE-metadata change has landed (v2.0.10 shipped `supported_formats`).
 
-- **Audited artifact:** `resourcepack.zip` v2.0.10 — 1,538 entries, 48,726,033 B zipped / 56,083,503 B unpacked, 1,101 PNGs.
+- **Audited artifact:** `resourcepack.zip` v2.0.10 as of 2026-12-13 (`595eac6`) — 1,538 entries, 48,726,033 B zipped / 56,083,503 B unpacked, 1,101 PNGs.
   (v2.0.10 changed only `pack.mcmeta`; the asset numbers below are identical to v2.0.8.)
 - **Method:** stdlib `zipfile` + SHA-256 per entry, PNG IHDR dimensions, JSON/model/atlas/font
   reference scan inside the pack, plus the validator's size-budget report (PR #11). No external tools.
 - **Reproduce:** `python scripts/validate_packs.py .` (duplicate + oversize reports) and the
   scratch audit scripts (`zipfile` only, not committed).
-- Already-done items were verified against the current zip: `pack.credits.txt`, `.packsmc/`,
+- Already-done items were verified against the audited zip: `pack.credits.txt`, `.packsmc/`,
   `font/old font/` and `entity/endercrystal/` are **all absent** now.
 
 ## Summary table
@@ -30,9 +36,9 @@ itself; anything depending on intent is `Owner call`.
 | `textures/entity/endercrystal/` (pre-1.13 path) | **No** | 0 | Resolved | 0 entries; the modern `end_crystal/` path is also absent (the pack ships no crystal textures). | Nothing to do. |
 | `clouds.png` at repo root | **No** | 0 | Resolved | Root file gone; `assets/minecraft/textures/environment/clouds.png` (75 B, transparent) is the live one. | Nothing to do. |
 | `sounds.json` (any path) | **No** | 0 | n/a | No `sounds.json` anywhere; 19 vanilla-path oggs (1,213,303 B) override sounds without it. | Nothing to do; the validator now guards the path/resolution if one is added. |
-| Conversion junk (`.packsmc/`, `pack.credits.txt`, `old font/`) | **No** | 0 | Resolved | All absent from the current zip. | Nothing to do. |
+| Conversion junk (`.packsmc/`, `pack.credits.txt`, `old font/`) | **No** | 0 | Resolved | All absent from the audited zip. | Nothing to do. |
 
-### Context totals (current zip)
+### Context totals (the audited v2.0.10 zip, 2026-12-13)
 
 - GUI textures: 123 files, **29,456,301 B** (28 of them ≥1024 px = 29,152,408 B).
 - PNGs ≥1024 px on a side: 53 files, **38,722,965 B** (69% of unpacked size) — includes the
@@ -62,10 +68,18 @@ itself; anything depending on intent is `Owner call`.
 
 ## Drop list applied (follow-up PR)
 
+The two zipped figures in this section are historical and differ deliberately:
+48,726,033 B is the v2.0.10 zip audited on 2026-12-13 (`595eac6`), while
+48,726,031 B is the v2.0.11 rebuild from the same day (`823114f`) that the drop
+list was applied to. Only `pack.mcmeta` differs between them (same 1,538
+entries; 56,083,503 vs 56,083,505 B unpacked), so the 2 B zipped gap is the
+recompressed metadata, not a measurement error. Neither number describes the
+current zip.
+
 Applied to `scripts/build_pack.py` (`DROP_EXACT`) and rebuilt into `resourcepack.zip`
 in the same PR: 1,538 → 1,521 entries, 56,083,505 → 53,329,858 B unpacked (the
-2,753,647 B saving estimated below), 48,726,031 → 45,970,742 B zipped. The list
-is kept as the record of what was applied:
+2,753,647 B saving estimated below), 48,726,031 → 45,970,742 B zipped (the 2026-12-13
+v2.0.11 rebuild). The list is kept as the record of what was applied:
 
 ```python
 DROP_EXACT |= {

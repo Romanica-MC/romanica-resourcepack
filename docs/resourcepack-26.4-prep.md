@@ -93,15 +93,17 @@ python -m unittest tests.test_validate_packs -v      # 146 tests, OK
 python scripts/validate_packs.py                     # 1 zip, 0 errors, 0 warnings
 ```
 
-`resourcepack.zip` manifest for the current tree zip (rebuilt
-deterministically via `build_pack.py`). It changes with every rebuild, so
-regenerate it with `python scripts/release_manifest.py resourcepack.zip`
-rather than trusting these numbers after any pack change:
+`resourcepack.zip` is rebuilt deterministically via `build_pack.py`, but its
+size, SHA-1, SHA-256 and entry count still change on every rebuild (zlib
+output varies across Python builds). This document therefore quotes none of
+them. Get the current tree-zip identity with:
 
-- Size: 45,970,319 bytes
-- SHA-1: `c7522ff3d99b62af63d5ad726851fd248d1fb995`
-- SHA-256: `4a7f6500cd61c6378189e36f15a3eceeac257f55734bb61ab048d7385a388d2c`
-- Entries: 1,519 files
+```sh
+python scripts/release_manifest.py resourcepack.zip
+```
+
+For the content identity (rebuilt zip is per-entry identical), run
+`scripts/local-check.sh`.
 
 ## Not done / follow-up (owner-gated)
 
