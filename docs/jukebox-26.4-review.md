@@ -68,9 +68,11 @@ compare against a vanilla jukebox.
 
 ## Checks
 
-No zip regeneration (keep decision): `resourcepack.zip` stays 45,970,319 B,
-SHA-1 `c7522ff3d99b62af63d5ad726851fd248d1fb995`, 1,519 entries.
+No zip regeneration (keep decision): `resourcepack.zip` is unchanged. Zip
+bytes are not a stable identity (zlib output varies across Python builds), so
+this note cites per-entry content instead: `scripts/local-check.sh` rebuilt it
+content-identical with 0 differences. For the current byte identity run
+`python scripts/release_manifest.py resourcepack.zip`.
 
 - `python scripts/validate_packs.py .` - 1 zip, 0 errors, 0 warnings
-- `scripts/local-check.sh` - rebuild content-identical, 1,519 entries,
-  0 differences, ALL GREEN
+- `scripts/local-check.sh` - rebuild content-identical, 0 differences, ALL GREEN

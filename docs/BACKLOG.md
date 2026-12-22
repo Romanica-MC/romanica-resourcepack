@@ -48,7 +48,7 @@ Verified against `main` @ `5f22eb9` (2026-12-19). **Done** = commit/file evidenc
   Next: check datapacks/command blocks only. If unused → close wontfix. If used → restore `sounds.json` at namespace root + 3 oggs, verify `/playsound` on 26.2 + ViaBackwards.
   Owner-gating: datapack check may sit outside this repo; don't restore speculatively.
 - **O6 — Asset diet/duplicates/PBR (rec 6, remainder). P3.** Source: code-review:35,49. Done: D2/D3 plus the audit's drop list.
-  Done: `docs/asset-diet-audit.md` (PR #15) measured every item; its drop list was applied in `b1328c7` (PR #29): 1,538 → 1,521 entries, 56,083,505 → 53,329,858 B unpacked (legacy painting atlas, superseded armor layers, renamed item aliases). Two orphan `.mcmeta` companions followed in #35/#145. Current zip: 1,519 entries, 45,970,319 B.
+  Done: `docs/asset-diet-audit.md` (PR #15) measured every item; its drop list was applied in `b1328c7` (PR #29): 1,538 → 1,521 entries, 56,083,505 → 53,329,858 B unpacked (legacy painting atlas, superseded armor layers, renamed item aliases). Two orphan `.mcmeta` companions followed in #35/#145. The current tree-zip identity (entry count, size, hashes) is whatever `python scripts/release_manifest.py resourcepack.zip` prints; it is not quoted here because it changes on every rebuild.
   Remaining (owner calls, `docs/asset-diet-audit.md` §Needs owner call): PBR `_n/_s` maps (112 entries, ~1.0 MB), 6 panorama frames, 1024² GUI textures (~29 MB), ping-icon aliases.
   Owner-gating: none. "~20% size cut" (code-review:49) still not reached.
 - **O7 — Validator hardening. Largely landed; remainder is depth. P2.**
