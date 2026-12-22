@@ -58,6 +58,18 @@ MANIFEST_STUB = """\
 import sys, zipfile
 from pathlib import Path
 Path("calls.log").open("a").write("manifest\\n")
+Path("manifest.args").open("a").write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1] != "--verify":
+    for path in sys.argv[1:]:
+        with zipfile.ZipFile(path) as zf:
+            infos = [info for info in zf.infolist() if not info.is_dir()]
+        print(f"file: {Path(path).name}")
+        print(f"entries: {len(infos)}")
+        print(f"zip bytes: {sum(info.compress_size for info in infos)}")
+        print(f"unpacked bytes: {sum(info.file_size for info in infos)}")
+        print("sha1: " + "0" * 40)
+        print("sha256: " + "0" * 64)
+    sys.exit(0)
 expected, actual = sys.argv[2], sys.argv[3]
 with zipfile.ZipFile(expected) as a, zipfile.ZipFile(actual) as b:
     na, nb = sorted(a.namelist()), sorted(b.namelist())
@@ -119,6 +131,10 @@ class LocalCheckTests(unittest.TestCase):
         log = self.root / "calls.log"
         return log.read_text().split() if log.exists() else []
 
+    def manifest_calls(self):
+        log = self.root / "manifest.args"
+        return log.read_text().splitlines() if log.exists() else []
+
     def assert_no_scratch(self):
         self.assertFalse(
             (self.root / "rebuilt-local.zip").exists(),
@@ -166,10 +182,32 @@ class LocalCheckTests(unittest.TestCase):
         result = self.run_check()
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
-        self.assertEqual(self.calls(), ["validate", "build", "manifest"])
+        self.assertEqual(self.calls(), ["validate", "build", "manifest", "manifest"],
+                         "green run: validate, rebuild-verify, then the tree manifest")
         self.assertIn("rebuild content-identical: 2 entries, 0 differences", output)
         self.assertIn("LOCAL CHECK: ALL GREEN", output)
         self.assert_no_scratch()
+
+    def test_success_prints_manifest_of_the_tree_zip(self):
+        result = self.run_check()
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("resourcepack.zip", self.manifest_calls(),
+                      "a green run did not print the tree zip's release manifest")
+        for field in ("entries:", "sha1:", "sha256:"):
+            self.assertIn(field, output,
+                          f"manifest field {field!r} missing from a green run")
+        self.assertTrue(output.rstrip().splitlines()[-1].startswith("sha256:"),
+                        f"green run does not end with the manifest block:\n{output[-300:]}")
+
+    def test_failed_run_prints_no_manifest(self):
+        result = self.run_check(VALIDATE_FAILS="1")
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertNotIn("resourcepack.zip", self.manifest_calls(),
+                         "a failed run printed the tree zip's release manifest")
+        self.assertNotIn("sha1:", output)
+        self.assertNotIn("sha256:", output)
 
     def test_failed_run_leaves_no_phantom_pack_for_the_next_validation(self):
         self.run_check(BUILD_MODE="differ")

@@ -71,4 +71,13 @@ if [ "$test_status" -ne 0 ]; then
   echo "LOCAL CHECK: UNIT TESTS FAILED" >&2
   exit "$test_status"
 fi
+
+# The identity this run verified, so a PR can quote it instead of copying
+# numbers from a separate release_manifest.py run (issue #193). Printed only
+# after every check passed - a failed run's output stays exactly as it was -
+# and last, so the run ends with the manifest of the bytes it verified.
 echo "LOCAL CHECK: ALL GREEN"
+python scripts/release_manifest.py resourcepack.zip || {
+  echo "LOCAL CHECK: MANIFEST FAILED" >&2
+  exit 1
+}
