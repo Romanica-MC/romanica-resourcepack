@@ -5,7 +5,19 @@
 
 ## Recommendation (bottom line up front)
 
-**Keep v1 serving, keep both assets, delete nothing — until the owner smoke-tests v2 on an actual Bedrock client through the server's Geyser setup and answers the one question in §8.** ([Branch C](#branch-c-keep-both-pending-owner-test--the-default-now).)
+**Keep v1 serving, keep both assets, delete nothing — until the owner smoke-tests v2 on an actual Bedrock client through the server's Geyser setup and answers the one question in §8.** ([Branch C](#8-branch-c-keep-both-pending-owner-test-the-default-now).)
+
+## Decision
+
+Status: undecided — change this line to `A`, `B` or `C` when the owner decides.
+
+| Option | One-line consequence | Evidence needed |
+| --- | --- | --- |
+| **A — ship v2** | Bedrock players get v2; v1 is retired after a rollback window ([commands](#6-prepared-cleanup--branch-a-ship-v2)). | v2 passes the owner's Bedrock/Geyser smoke test ([§5 checklist](#5-recommendation)). |
+| **B — kill v2** | v1 keeps serving; v2 is deleted ([commands](#7-prepared-cleanup--branch-b-kill-v2)). | v2 fails that smoke test, or the owner rejects it. |
+| **C — keep v1 serving and both assets until tested** | No player-visible change; both assets stay ([details](#8-branch-c-keep-both-pending-owner-test-the-default-now)). | The smoke test has not been run yet. |
+
+The evidence for every option is the owner's Bedrock/Geyser smoke-test result ([§5 checklist](#5-recommendation)). The plugin Bedrock config line follows this decision ([§4](#4-the-consumer-plugin-config-points-at-v1--but-the-plugin-doesnt-serve-bedrock-packs)) and is not changed here.
 
 Why not ship-or-kill from the evidence alone:
 
