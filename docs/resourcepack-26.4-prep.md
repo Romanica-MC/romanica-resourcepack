@@ -110,10 +110,77 @@ For the content identity (rebuilt zip is per-entry identical), run
 - **Do not replace the current live pack** until the server is ready for 26.4.
   Cutting a versioned release and repointing the plugin config
   (`resource_pack.external-url` + SHA-1) is the deploy step, owned separately.
-- In-game 26.4 client smoke check (pack lists/enables with no "incompatible"
-  warning; custom items, menus, fonts, armor/equipment, and overridden blocks
-  render correctly; new 26.4 blocks/items render as vanilla) could not be run
-  in this environment (no 26.4 client installed).
+- **The in-game 26.4 check is still owed** (no 26.4 client in this
+  environment): run the owner checklist at the end of this document and record
+  the result there. Nothing is verified until the boxes are checked.
 - The EFFECTS pack is a release-only asset (not in this tree) and was not
   modified; it needs its own 26.4 metadata bump/release when the server is
   ready.
+
+## In-game 26.4 checklist (owner)
+
+**Status: not run - the check is still owed.** No 26.4 client exists in the
+factory environment, so nothing below is verified until the owner runs it and
+ticks the boxes. Run it on a Minecraft **26.4 Java client** with this tree's
+`resourcepack.zip` (or the 26.4 BASE release built from it) in
+`.minecraft/resourcepacks/`. For each item, write the actual result next to the
+box and leave it unchecked if the result does not match the expected result.
+
+- [ ] **Pack lists and enables with no "incompatible" marking**
+  - Where: Options > Resource Packs, with the Romanica pack moved to Selected.
+  - Expected: the pack is listed, moves to Selected, and enables with no
+    "incompatible" warning or red marking; no pack-format error is shown.
+
+- [ ] **No metadata error and the pack is not removed from the options**
+  - Where: the Resource Packs screen and `logs/latest.log` after a fresh
+    launch, then restart the client once.
+  - Expected: no `Error reading pack metadata` line in the log, no message
+    that the pack was removed from the options, and the pack is still listed
+    (and still enabled) after the restart.
+
+- [ ] **Custom items render**
+  - Where: creative inventory or `/give` for the Romanica custom items, then
+    drop one in the world and hold one in hand.
+  - Expected: every custom item shows its Romanica model and texture (no
+    missing model, no purple-black checkerboard) in the inventory icon, in
+    hand, and as a dropped item.
+
+- [ ] **Menus render**
+  - Where: main menu, pause menu, inventory, and any Romanica-overridden GUI
+    screen.
+  - Expected: overridden menu textures show the Romanica art at the right size
+    and position; no vanilla fallback, stretched, or missing sprites.
+
+- [ ] **Fonts render**
+  - Where: chat, a sign or written book, and a screen using the unicode pages
+    the pack overrides (`unicode_page_00`, `unicode_page_30`).
+  - Expected: Romanica glyphs appear, unicode text is readable, and no glyph
+    is missing or replaced by the wrong character.
+
+- [ ] **Armor/equipment renders**
+  - Where: wear a full set of Romanica armor and equip the equipment items
+    the pack overrides (e.g. elytra, horse armor) on the player and a mob.
+  - Expected: armor and equipment show the Romanica layers on the player,
+    in the inventory, and on the equipment slots; no missing or z-fighting
+    layers.
+
+- [ ] **Overridden blocks render correctly**
+  - Where: place carved pumpkin, jack o'lantern, and smooth stone slab (top and
+    bottom) - the pack's 4 block models - in a test world.
+  - Expected: each block shows the Romanica texture on all faces with correct
+    orientation and slab top/bottom; no missing model and no z-fighting.
+
+- [ ] **New 26.4 blocks/items render as vanilla**
+  - Where: place or give the 26.4 additions: icicle, brittle ice, packed ice
+    bricks, snow bricks, calcite, soulshale, frostbite, freezing, flurry, ice
+    ball.
+  - Expected: each renders with its normal vanilla model and texture (this
+    pack does not override them); no missing model and no Romanica texture
+    leaking in.
+
+- [ ] **Rough FPS/memory note**
+  - Where: the F3 debug screen in a normal world, pack enabled vs disabled,
+    after about 5 minutes.
+  - Expected: FPS stays in the same ballpark with the pack on (no sustained
+    slideshow) and memory levels off instead of climbing continuously; record
+    both rough numbers here.
