@@ -9,6 +9,7 @@ directly, mirroring tests/test_fix_effects_pack.py.
 Run: python -m unittest tests.test_build_pack
 """
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,6 +116,41 @@ class BuildTest(unittest.TestCase):
         self.assertIn(str(src), str(caught.exception))
         self.assertIn("duplicate zip entries", str(caught.exception))
         self.assertFalse(dst.exists())
+
+    def test_list_dropped_flag_reports_dropped_entries(self):
+        src, dst = self.dir / "in.zip", self.dir / "out.zip"
+        # one DROP_EXACT entry, one DROP_PREFIXES entry, one kept entry
+        write_zip(src, [
+            ("pack.mcmeta", MCMETA),
+            ("pack.credits.txt", b"credits"),
+            ("assets/minecraft/.packsmc/junk", b"junk"),
+        ])
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "build_pack.py"),
+             str(src), str(dst), "--list-dropped"],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertIn("pack.credits.txt", lines)
+        self.assertIn("assets/minecraft/.packsmc/junk", lines)
+        self.assertNotIn("pack.mcmeta", lines)
+        names = [line for line in lines if not line.startswith("dropped:")]
+        self.assertEqual(names, ["assets/minecraft/.packsmc/junk", "pack.credits.txt"])
+        self.assertEqual(lines[-1], "dropped: 2 entries")
+
+    def test_without_list_dropped_flag_output_is_unchanged(self):
+        src, dst = self.dir / "in.zip", self.dir / "out.zip"
+        write_zip(src, [
+            ("pack.mcmeta", MCMETA),
+            ("pack.credits.txt", b"credits"),
+            ("assets/minecraft/.packsmc/junk", b"junk"),
+        ])
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "build_pack.py"),
+             str(src), str(dst)],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

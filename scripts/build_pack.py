@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild a resource pack zip deterministically.
 
-    python3 scripts/build_pack.py <input.zip> <output.zip>
+    python3 scripts/build_pack.py <input.zip> <output.zip> [--list-dropped]
 
 Drops the junk entries listed in packzip, sets the pack.mcmeta description, and
 writes every entry in sorted order with a fixed timestamp, fixed permissions and
@@ -62,11 +62,20 @@ def set_description(raw: bytes) -> bytes:
     return json.dumps(parsed, indent=2).encode("utf-8")
 
 
-def build(src: str, dst: str) -> None:
-    packzip.build(src, dst, set_description, refuse_duplicates=True)
+def build(src: str, dst: str, *, list_dropped: bool = False) -> None:
+    _, drops = packzip.build(src, dst, set_description, refuse_duplicates=True)
+    if list_dropped:
+        for name in drops:
+            print(name)
+        print(f"dropped: {len(drops)} entries")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    argv = sys.argv[1:]
+    list_dropped = False
+    if "--list-dropped" in argv:
+        argv = [a for a in argv if a != "--list-dropped"]
+        list_dropped = True
+    if len(argv) != 2:
         raise SystemExit(__doc__)
-    build(sys.argv[1], sys.argv[2])
+    build(argv[0], argv[1], list_dropped=list_dropped)
