@@ -1,4 +1,113 @@
-# Asset diet audit — `resourcepack.zip` (historical snapshot, 2026-12-13)
+# Asset diet audit — `resourcepack.zip`
+
+> **Two snapshots in one file.** The current re-measurement below (2026-12-22,
+> issue #188) covers the four candidates still open after the applied drop list.
+> The 2026-12-13 audit follows it, unchanged, as the historical record.
+
+## Current re-measurement (issue #188, 2026-12-22)
+
+Measured on the tree `resourcepack.zip` at `b3bff4f` (1,519 file entries; for the
+zip's identity run `python scripts/release_manifest.py resourcepack.zip`). The
+four candidates below still ship: **nothing was dropped in this change**, and
+`scripts/build_pack.py`'s `DROP_*` constants are untouched.
+
+**Method.** stdlib `zipfile`: sum `ZipInfo.file_size` (unpacked) and
+`compress_size` (deflated) per group, and read PNG dimensions from the IHDR
+chunk. The reference check decoded every text entry in the zip — 60 `.json` and
+356 `.mcmeta`, 416 in total; the only other entry types are `.png` and `.ogg` —
+and searched it for each candidate's full path and basename (0 hits for every
+candidate). That is a pack-internal scan: it shows whether the pack's own JSON,
+models, fonts, atlases or `.mcmeta` name a path, not what the Minecraft client
+loads from hardcoded paths. `atlases/blocks.json` and `items.json` use
+directory sources, which are wildcards over a directory rather than references
+to individual files, and are noted where relevant.
+
+| Candidate | Entries | Unpacked | Compressed | Referenced by pack text | Recommendation | Expected size effect |
+|---|---:|---:|---:|---|---|---|
+| PBR `_n`/`_s` maps | 112 | 1,003,975 | 1,000,705 | No (0/416) | Owner call | Drop: 1,003,975 B unpacked / 1,000,705 B zipped |
+| Panorama frames | 6 | 9,541,077 | 9,543,233 | No (0/416); client path is hardcoded | Owner call | Drop saves 9,541,077 B unpacked; 512px re-encode saves ~6,888,323 B |
+| 1024x1024 GUI textures | 28 | 29,152,408 | 22,266,266 | No (0/416); client paths are hardcoded | Re-encode (downscale), owner reviews visuals | 512px on the 22 non-panorama files saves ~15,867,164 B; 256px saves ~18,549,689 B |
+| Ping-icon aliases | 10 | 16,646 | 16,696 | No (0/416) | Keep | One alias set: 8,323 B |
+
+"Compressed" is the zip's deflate size; the re-encode figures are PNG file sizes
+produced in memory with Pillow LANCZOS and are estimates pending visual review,
+not applied changes.
+
+### PBR `_n`/`_s` maps
+
+51 `_n.png` (968,009 B) + 16 `_s.png` (35,336 B) + 33 `_n.png.mcmeta` (462 B) +
+12 `_s.png.mcmeta` (168 B) = **112 entries, 1,003,975 B unpacked, 1,000,705 B
+compressed** (1.88% of unpacked pack). All 67 PBR PNGs have their base texture
+present.
+
+The old table's "2 `_normal`" are not PBR maps: `block/piston_top_normal.png`
+(5,097 B) and `block/rail_normal.png` (2,952 B), plus 14 B `.mcmeta` each, are
+ordinary vanilla textures whose names happen to end in `_normal`. They are
+excluded from this candidate (8,077 B) and must not be swept into a PBR drop.
+
+Reference check: 0 of 416 text entries name any PBR path or basename. PBR
+renderers find these files by filename convention next to the base texture;
+vanilla Java does not consume them as PBR. The `block/` directory source in
+`atlases/blocks.json` is a wildcard, not a per-file reference.
+
+Recommendation: **owner call** — keep if shader/PBR players matter (the server
+pushes the pack to every player), drop if the audience is vanilla-only.
+Dropping saves 1,003,975 B unpacked / 1,000,705 B compressed; keeping costs that.
+
+### Panorama frames
+
+Six 1024x1024 frames, `gui/title/background/panorama_{0..5}.png`, **9,541,077 B
+unpacked / 9,543,233 B compressed** (17.89% of unpacked pack). Per frame
+(unpacked): 0: 1,612,186; 1: 1,575,669; 2: 1,630,240; 3: 1,565,316; 4: 1,361,158;
+5: 1,796,508.
+
+Reference check: 0 of 416 text entries. The title screen loads these from
+hardcoded client paths, so no pack JSON/model/font/atlas/mcmeta names them.
+They are visible only on the title screen.
+
+Recommendation: **owner call** — branding versus download weight. Keep costs
+9,541,077 B; drop restores the vanilla panorama and saves 9,541,077 B unpacked /
+9,543,233 B compressed; a 512x512 Pillow LANCZOS re-encode measures 2,652,754 B,
+saving 6,888,323 B, but needs visual review.
+
+### 1024x1024 GUI textures
+
+28 entries, all exactly 1024x1024: **29,152,408 B unpacked / 22,266,266 B
+compressed**. That total includes the six panorama frames above; excluding them,
+22 GUI screens are 19,611,331 B unpacked / 12,723,033 B compressed. Grouped: 16
+`gui/container/**` screens (17,772,604 B), 2 `gui/title/` logos (1,155,675 B), 4
+top-level screens (683,052 B), and the 6 panorama frames (9,541,077 B).
+
+Reference check: 0 of 416 text entries; these are direct client GUI paths (no
+`.mcmeta` companions, all static), not sprite-atlas or JSON resources. Dropping
+them would replace live UI with vanilla or missing textures.
+
+Recommendation: **re-encode (downscale)**, with owner visual review — not a
+drop. Measured in-memory Pillow LANCZOS estimates for the 22 non-panorama files:
+512x512 → 3,744,167 B (saves 15,867,164 B), 256x256 → 1,061,642 B (saves
+18,549,689 B). Vanilla GUI art is generally 256px; `horse.png` and `hopper.png`
+alone are 8,397,514 B at 1024. Visual review is mandatory because GUI layout is
+pixel-addressed.
+
+### Ping-icon aliases
+
+`gui/sprites/icon/ping_{1..5}.png` (8,323 B) and
+`gui/sprites/server_list/ping_{1..5}.png` (8,323 B): **10 entries, 16,646 B
+unpacked / 16,696 B compressed** (0.03%). Each icon/server_list pair is
+byte-identical (same SHA-256); `icon/ping_unknown.png` (1,726 B) has no alias and
+is not part of this candidate.
+
+Reference check: 0 of 416 text entries name either path or basename; both are
+client GUI sprite paths, and no pack JSON/atlas/mcmeta selects between them.
+
+Recommendation: **keep**. Only 8,323 B is redundant, and which alias 26.3 reads
+cannot be proven from this repo (no 26.3 client here); drop one set only after an
+in-game check names it dead.
+
+No drop is applied by this audit: `resourcepack.zip` and the `DROP_*` constants
+in `scripts/build_pack.py` are unchanged.
+
+## Historical snapshot (2026-12-13)
 
 > **Historical snapshot.** The numbers below describe the v2.0.10 tree zip audited on
 > 2026-12-13 at `595eac6`, before the drop list was applied in `b1328c7`. They are kept as
