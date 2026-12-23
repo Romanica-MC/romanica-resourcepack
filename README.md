@@ -13,7 +13,7 @@ Custom textures and sounds for the Romanica server (Java, plus Bedrock through G
 
 Only the BASE `resourcepack.zip` is committed to the tree. The EFFECTS and Bedrock packs are release assets only, never in this tree (the Bedrock v1-vs-v2 question is investigated in `docs/bedrock-v1-vs-v2.md`).
 
-BASE distribution is the immutable versioned releases (`v2.0.9` is the latest cut), each with its own tag and Romanica-named asset. The mutable `textures` release is legacy: it holds older BASE, EFFECTS, Bedrock and LEGACY uploads, and its URLs silently change if an asset is re-uploaded, so never overwrite or delete assets there. The plugin config points `resource_pack.external-url` at a release asset and resolves its SHA-1 at runtime, caching it. **Changing a served zip therefore needs a matching change to the plugin config (URL + SHA-1)**, filed in RomanicaPlugin.
+BASE distribution is the immutable versioned releases, each with its own tag and Romanica-named asset. The mutable `textures` release is legacy: it holds older BASE, EFFECTS, Bedrock and LEGACY uploads, and its URLs silently change if an asset is re-uploaded, so never overwrite or delete assets there. The plugin config points `resource_pack.external-url` at a release asset and resolves its SHA-1 at runtime, caching it. **Changing a served zip therefore needs a matching change to the plugin config (URL + SHA-1)**, filed in RomanicaPlugin.
 
 ## Rebuild and check
 
@@ -29,8 +29,8 @@ sha1sum resourcepack.zip   # put this in the plugin config with the new URL
 
 ## Tree, release, served
 
-- **Tree (source of record):** `resourcepack.zip` self-describes v2.0.11, `min_format` [46,0] (1.21.4) to `max_format` [104,0] (26.4), `supported_formats` [46,104] (`scripts/build_pack.py` `DESCRIPTION`/`MIN_FORMAT`/`MAX_FORMAT`; `docs/resourcepack-26.4-prep.md`). It is **unpublished**: no v2.0.10 or v2.0.11 release has been cut.
-- **Latest cut release:** the immutable [v2.0.9 release](../../releases/tag/v2.0.9) (`Romanica_TexturePack_v2.0.9_26.2_BASE.zip`, SHA-1 139e8dd47d62342b74b4b4e525affb7521e583bf, 48,798,961 B).
-- **Served:** the RomanicaPlugin config points `resource_pack.external-url` at the v2.0.9 asset today. Repointing it (URL + SHA-1) to the next release is the cross-repo follow-up after a cut; the live server URL is set outside this repo (plugin config / `server.properties`).
+- **Tree (source of record):** `resourcepack.zip` self-describes v2.0.11, `min_format` [46,0] (1.21.4) to `max_format` [104,0] (26.4), `supported_formats` [46,104] (`scripts/build_pack.py` `DESCRIPTION`/`MIN_FORMAT`/`MAX_FORMAT`; `docs/resourcepack-26.4-prep.md`). It is **published as the v2.0.11 release asset** (content-identical, verified per entry); any change made after the cut stays unpublished until the next release.
+- **Latest cut release:** the immutable [v2.0.11 release](../../releases/tag/v2.0.11) (`Romanica_TexturePack_v2.0.11_26.3_BASE.zip`, SHA-1 c638fcf6217ec1202590dd120c6048ad61880b00, 45,970,081 B).
+- **Served:** the RomanicaPlugin config still points `resource_pack.external-url` at the v2.0.9 asset. Repointing it (URL + SHA-1) to v2.0.11 is the cross-repo follow-up after this cut; the live server URL is set outside this repo (plugin config / `server.properties`).
 
 Cutting a release is an owner decision. Release assets are immutable: never re-upload, replace or delete an asset on an existing tag.
