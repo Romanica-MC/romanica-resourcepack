@@ -15,4 +15,7 @@
 ## Output
 
 ## Changelog
-<!-- Player-facing: 1-3 lines players notice (+ `player-facing`). Otherwise: one line why nothing player-visible changed (+ `no-changelog`). -->
+<!-- Player-facing: `Title: ...` + 1-3 lines players notice (`player-facing` label). Style guide: [AGENTS.md](../AGENTS.md#changelog-conventions). -->
+<!-- Internal-only change? Use `no-changelog` with one line why nothing player-visible changed. -->
+Title: 
+- 
