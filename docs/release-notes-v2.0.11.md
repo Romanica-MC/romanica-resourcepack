@@ -1,14 +1,20 @@
 # Romanica BASE v2.0.11 - release notes
 
-**Status: prepared, awaiting owner approval - not published.** No tag, GitHub
-release, upload, marketplace action or deploy has been done. Only the owner
-publishes, following [`docs/RELEASING.md`](RELEASING.md). This document is the
-BASE half of the runbook, filled in for the owner's review.
+**Status: published 2026-12-23.** The immutable `v2.0.11` release was cut on
+2026-12-23T01:26:19Z (tag `v2.0.11`, tag target `506b70f`; asset
+`Romanica_TexturePack_v2.0.11_26.3_BASE.zip`, SHA-1
+`c638fcf6217ec1202590dd120c6048ad61880b00`, 45,970,081 B - verified with
+`gh release view v2.0.11` on 2026-12-26, matching `README.md:33` and the
+release manifest below). Only the owner publishes, following
+[`docs/RELEASING.md`](RELEASING.md). **Served is still `v2.0.9`** until the
+RomanicaPlugin repoint (see Known problems).
 
 ## Version
 
-**Release version: `v2.0.11` (BASE edition).** Last released BASE version:
-`v2.0.9` (tag `v2.0.9`, asset `Romanica_TexturePack_v2.0.9_26.2_BASE.zip`).
+**Release version: `v2.0.11` (BASE edition), published 2026-12-23 - the latest
+cut release.** Previous released BASE version: `v2.0.9` (tag `v2.0.9`, asset
+`Romanica_TexturePack_v2.0.9_26.2_BASE.zip`), which is still the **served**
+pack until the RomanicaPlugin repoint (`docs/BACKLOG.md` §3-C1).
 
 `v2.0.10` is not the next version: it was never released, and the tree has
 since moved to `v2.0.11`. The tree zip, `README.md`, `docs/RELEASING.md` and
@@ -16,7 +22,8 @@ since moved to `v2.0.11`. The tree zip, `README.md`, `docs/RELEASING.md` and
 `docs/asset-diet-audit.md` are explicitly a historical snapshot of an earlier
 rebuild.
 
-Evidence (commands run at `a766b6f`):
+Pre-cut evidence snapshot (commands run at `a766b6f`, before the cut; the
+"release not found" lines are the pre-cut state, kept as history):
 
 ```sh
 $ python -c "import zipfile; print(zipfile.ZipFile('resourcepack.zip').read('pack.mcmeta').decode())"
@@ -54,10 +61,10 @@ ImperiumMC Textures (all packs)		textures	2026-07-10T00:57:23Z
 Bedrock v1.0.0 (textures only)		bedrock-v1.0.0	2026-07-09T23:53:11Z
 ```
 
-Tag and asset name at publish time: `v2.0.11` and
-`Romanica_TexturePack_v2.0.11_<mcversion>_BASE.zip` (the owner picks
-`<mcversion>`; `scripts/release_manifest.py` checks the name against the pack
-description's version and brand, not the Minecraft version).
+Published tag and asset name: `v2.0.11` and
+`Romanica_TexturePack_v2.0.11_26.3_BASE.zip` (the owner picked `26.3`;
+`scripts/release_manifest.py` checks the name against the pack description's
+version and brand, not the Minecraft version).
 
 ## Player notes
 
@@ -83,7 +90,7 @@ because their modern replacements ship in the same pack.
 
 ## Build identity
 
-Source of record: `resourcepack.zip` at `a766b6f` (this PR changes docs only;
+Source of record: `resourcepack.zip` at `a766b6f` (the cut changed docs only;
 the zip is untouched). Measured on Windows with Python 3.13.0.
 
 ### Rebuild check (runbook §1.2) - no rebuild needed
@@ -155,7 +162,8 @@ above (`docs/RELEASING.md` §2).
   recommends keeping v1 served until v2 is smoke-tested on a Bedrock client
   (`docs/BACKLOG.md` §2-O3, [`docs/bedrock-v1-vs-v2.md`](bedrock-v1-vs-v2.md)
   §5); nothing was deleted or repointed.
-- **Post-release work is not done yet** (it must wait for the actual cut):
-  RomanicaPlugin's `resource_pack.external-url` + pinned SHA-1 repoint, the
-  launcher `packOptionWritesEnabled` flip, and the README "Tree, release,
-  served" update (`docs/BACKLOG.md` §3-C1/C3, `docs/RELEASING.md` §6).
+- **Post-cut work still owed:** RomanicaPlugin's `resource_pack.external-url` +
+  pinned SHA-1 repoint to the v2.0.11 asset (the served pack is still v2.0.9),
+  and the launcher `packOptionWritesEnabled` flip once the new pack is served
+  (`docs/BACKLOG.md` §3-C1/C3, `docs/RELEASING.md` §6). The README "Tree,
+  release, served" update is done (`75038f5`, PR #212).

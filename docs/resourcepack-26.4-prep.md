@@ -1,9 +1,9 @@
 # Romanica BASE Resource Pack - 26.4 prep notes
 
-**Status: prepared, not published.** The BASE `resourcepack.zip` in this tree
-was updated and validated locally. No release was cut and the live server pack
-was not replaced (the plugin still serves the existing release asset; see
-README).
+**Status: the BASE `v2.0.11` release is cut and published (2026-12-23; `docs/BACKLOG.md`
+D13).** The BASE `resourcepack.zip` in this tree was updated and validated
+locally. The live server pack was not replaced - the plugin still serves the
+`v2.0.9` release asset (see README) until the RomanicaPlugin repoint.
 
 ## Official 26.4 pack format (not guessed)
 
@@ -108,8 +108,9 @@ For the content identity (rebuilt zip is per-entry identical), run
 ## Not done / follow-up (owner-gated)
 
 - **Do not replace the current live pack** until the server is ready for 26.4.
-  Cutting a versioned release and repointing the plugin config
-  (`resource_pack.external-url` + SHA-1) is the deploy step, owned separately.
+  The versioned `v2.0.11` release is cut (2026-12-23); repointing the plugin
+  config (`resource_pack.external-url` + SHA-1) and flipping the launcher gate
+  is the deploy step, owned separately (`docs/BACKLOG.md` §3-C1/C3).
 - **The in-game 26.4 check is still owed** (no 26.4 client in this
   environment): run the owner checklist at the end of this document and record
   the result there. Nothing is verified until the boxes are checked.

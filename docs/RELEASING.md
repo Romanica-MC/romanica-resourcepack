@@ -133,8 +133,9 @@ and launcher gate flip happen **after** the new pack is actually served.
 
 1. **README version statement** — update the "Tree, release, served" section of
    `README.md` to name the new latest-cut release (tag, asset, SHA-1, size) and
-   the tree's unpublished status. Keep one version statement; do not leave
-   v2.0.9 (or any older tag) described as latest.
+   that the tree is published as that asset (any change made after the cut
+   stays unpublished until the next release). Keep one version statement; do
+   not leave an older tag described as latest.
 2. **RomanicaPlugin config repoint (cross-repo — file the follow-up, do not
    edit from this repo)** — open an issue with the exact new URL + SHA-1:
    ```sh
