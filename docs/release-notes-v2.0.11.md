@@ -4,7 +4,7 @@
 release `Romanica BASE 2.0.11 (26.3)` published 2026-12-23T01:26:19Z with asset
 `Romanica_TexturePack_v2.0.11_26.3_BASE.zip` (SHA-1 `c638fcf6217ec1202590dd120c6048ad61880b00`,
 45,970,081 B) - the values in `README.md:33` and the release manifest below
-(`zip bytes: 45970081`, `sha1`, `sha256`). Re-checked 2026-12-26 (`gh release view v2.0.11`).
+(`zip bytes: 45970081`, `sha1`, `sha256`). Re-checked 2026-12-26 against the GitHub release API.
 Only the owner publishes, following [`docs/RELEASING.md`](RELEASING.md); this
 document started as the BASE half of the runbook prepared before the cut, and
 its pre-cut `a766b6f` evidence snapshot is kept, labelled, under "Version".
