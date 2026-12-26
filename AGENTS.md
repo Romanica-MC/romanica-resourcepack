@@ -16,8 +16,11 @@ Never edit `CHANGELOG.md` for this: changelog text lives in the PR body.
 
 ### Player-facing style
 
-Write for a player, not for someone reading the diff:
+Write for a player, not for someone reading the diff. Every `## Changelog` line must make sense to any player:
 
+- **No developer words or jargon:** if a line needs developer words to be accurate, drop it instead of rewriting it.
+- **What and where:** say what players can do now and where they find it - a command, a menu, or a romanica.net link.
+- **Players only:** no test notes, no code words, no "Generated with" line.
 - **Title:** name what players get, under ~60 characters ("Launcher no longer crashes on low-memory GPUs"), not the internal change ("Clamp VRAM probe").
 - **Length:** 1-3 short sentences or bullets. Group small related fixes into one line instead of one bullet per fix.
 - **Voice:** second person - say what you see, hear or can do now.
