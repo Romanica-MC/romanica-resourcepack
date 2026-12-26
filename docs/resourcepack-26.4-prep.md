@@ -1,9 +1,10 @@
 # Romanica BASE Resource Pack - 26.4 prep notes
 
-**Status: prepared, not published.** The BASE `resourcepack.zip` in this tree
-was updated and validated locally. No release was cut and the live server pack
-was not replaced (the plugin still serves the existing release asset; see
-README).
+**Status: tree-side prep done; the tree is published as BASE `v2.0.11`**
+(2026-12-23 — see [`docs/release-notes-v2.0.11.md`](release-notes-v2.0.11.md)).
+The BASE `resourcepack.zip` in this tree was updated and validated locally;
+the live server pack was not replaced (the plugin still serves the `v2.0.9`
+release asset; see README "Tree, release, served").
 
 ## Official 26.4 pack format (not guessed)
 

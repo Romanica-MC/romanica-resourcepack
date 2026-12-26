@@ -4,7 +4,9 @@ Single status board reconciled line-by-line from `README.md`,
 `docs/reviews/2026-10-23-code-review.md` (passes 1–3),
 `docs/reviews/2026-10-24-nitpicks.md`, this repo's issues #1/#3/#24,
 RomanicaLauncher #15 (incl. its 2026-10-28 comment), and `git log`.
-Verified against `main` @ `5f22eb9` (2026-12-19). **Done** = commit/file evidence.
+Verified against `main` @ `5f22eb9` (2026-12-19); the v2.0.11 cut rows (D13,
+O1, O4, O8, O9, O10, C1, C3) were updated 2026-12-26 from the published release
+and `README.md` @ `75038f5`. **Done** = commit/file evidence.
 **Open** = traces to a source line. Severities reuse pass-1 P0–P3
 (code-review:4).
 
@@ -24,13 +26,15 @@ Verified against `main` @ `5f22eb9` (2026-12-19). **Done** = commit/file evidenc
 | D10 | Immutable `v2.0.9` BASE release cut, asset renamed `Romanica_…_v2.0.9_26.2_BASE.zip` (nitpicks:10–11, code-review:47 rec 4 — BASE only) | Tag `v2.0.9` = `bffc9a7` (PR #2 merge of `35a984f`); release asset 48,798,961 B (`gh release view v2.0.9`, 2026-12-11); `3930250` |
 | D11 | README rebranded to Romanica (title) and reconciled with the tree | `433dde6`; `README.md:1`; remaining stale lines resolved in the issue #24 reconciliation (§2-O8) |
 | D12 | Tree-zip vs served-pack relationship documented | `35a984f` added the tree-vs-served section; rewritten in the issue #24 reconciliation (§2-O9) |
+| D13 | Immutable `v2.0.11` BASE release cut and published; the tree is published as its asset (latest cut) | Tag `v2.0.11` = `506b70f` (PR #211 merge); GitHub release published 2026-12-23T01:26:19Z; asset `Romanica_TexturePack_v2.0.11_26.3_BASE.zip`, SHA-1 `c638fcf6217ec1202590dd120c6048ad61880b00`, 45,970,081 B (`README.md:33`; manifest at `docs/release-notes-v2.0.11.md:139-143`); README update `75038f5` (PR #212). Served is still `v2.0.9` — §3-C1 |
 
 ## 2. Open in this repo
 
-- **O1 — BASE 26.3/26.4 metadata + next immutable release. Done tree-side; cut/serve remains human + cross-repo. P0 (blocks launcher).**
+- **O1 — BASE 26.3/26.4 metadata + next immutable release. Done tree-side and cut; serving remains human + cross-repo. P0 (blocks launcher).**
   Source: RomanicaLauncher #15 comment 2026-10-28 — smoke `40663424467`: 26.3 folder-repo path rejected BASE v2.0.9 (`min_format: [46,0]` without `supported_formats`); gate `packOptionWritesEnabled=false` until fixed.
   Done tree-side: `f1179d9` (PR #10) added `supported_formats` and the 26.3 `max_format` (97.1); `823114f`/`c3fb185` (PRs #18/#19) raised `max_format` to the official 26.4 value `[104,0]` and `supported_formats` to `[46,104]` (`docs/resourcepack-26.4-prep.md`, citing Mojang's 26.4 `version.json`). Tree @ `5f22eb9`: `DESCRIPTION` "Romanica Texture Pack v2.0.11", `min_format` `[46,0]`, `max_format` `[104,0]`, `supported_formats` `[46,104]` (`scripts/build_pack.py` `DESCRIPTION`/`MIN_FORMAT`/`MAX_FORMAT`; the zip's `pack.mcmeta`), 1,519 entries.
-  Open (human/cross-repo): in-client 26.3/26.4 smoke test, then cut a **new** immutable `v2.0.10`/`v2.0.11` release (never overwrite `v2.0.9`) with SHA-1 + size, then repoint RomanicaPlugin (`resource_pack.external-url` + SHA-1) and flip the launcher gate (§3-C1/C3). Release creation is owner-gated; the factory does not release.
+  Done (cut): `v2.0.11` was published as an immutable tag/release on 2026-12-23 — see D13 (`506b70f`, asset `Romanica_TexturePack_v2.0.11_26.3_BASE.zip`). `v2.0.10` was never released; `v2.0.9` was never overwritten.
+  Still open (human/cross-repo): in-client 26.3/26.4 smoke test; repoint RomanicaPlugin (`resource_pack.external-url` + SHA-1) from the still-served `v2.0.9` asset to the `v2.0.11` asset; then flip the launcher gate (§3-C1/C3). Release cutting stays owner-gated; the factory does not release.
 - **O2 — EFFECTS 26.4 metadata + rebrand release. Prepared, not published. P1.**
   Source: issue #1 (OPEN); Launcher #15 §1 (EFFECTS declares 88, 26.3 = 97.1); nitpicks:11.
   Prepared: `docs/effects-26.4-release-notes.md` specifies the patched EFFECTS v2.0.2 asset (`Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip`, tag `effects-v2.0.2`, SHA-1 `2a7e638f06896ed74d1bfbabe90d673d8abde0da`, 53,198,948 B, 2,514 entries, `min_format` `[88,0]`, `max_format` `[104,0]`, `supported_formats` deliberately absent because the floor is >= 65) built by `scripts/fix_effects_pack.py` (`MAX_FORMAT` `[104,0]`; merged in `398b885`, PR #152). The earlier 26.3-targeted prep of the same v2.0.2 was never published and is superseded (notes, "Version choice"). Nothing is tagged or uploaded: the only EFFECTS asset on `textures` is still `MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip` (verified `gh`, 2026-12-20), and no EFFECTS source is in the tree. v2.0.1 is the last published EFFECTS version.
@@ -40,7 +44,7 @@ Verified against `main` @ `5f22eb9` (2026-12-19). **Done** = commit/file evidenc
   Open (owner): run the smoke test, then Branch A (ship v2) or Branch B (kill v2) with the prepared commands, record the decision on #3, align the Bedrock config line (§3-C2).
   Owner-gating: **owner decision required first**.
 - **O4 — Immutable tags for EFFECTS/Bedrock + asset rebrand `ImperiumMC_`→`Romanica`. P1.** Source: nitpicks:10–11, issue #3 body, code-review pass-3:82.
-  Evidence: mutable `textures` tag still holds older BASE/EFFECTS/Bedrock/LEGACY uploads under `ImperiumMC_` names (verified `gh`, 2026-12-19); BASE got `v2.0.9` (D10), EFFECTS already has `v2.0.1`, LEGACY has `legacy-v1.0.1`, but the served Bedrock bytes have no immutable copy (`docs/bedrock-v1-vs-v2.md` §1.3, §9).
+  Evidence: mutable `textures` tag still holds older BASE/EFFECTS/Bedrock/LEGACY uploads under `ImperiumMC_` names (verified `gh`, 2026-12-19); BASE got `v2.0.9` (D10) and `v2.0.11` (D13), EFFECTS already has `v2.0.1`, LEGACY has `legacy-v1.0.1`, but the served Bedrock bytes have no immutable copy (`docs/bedrock-v1-vs-v2.md` §1.3, §9).
   Next: cut immutable per-version tags with O2/O3 (not bare re-uploads), rename assets, retitle/retire `textures` once superseded.
   Owner-gating: depends on O3 decision for Bedrock half.
 - **O5 — Custom sounds: confirm-or-close. P3 (downgraded).** Source: code-review:30 P1 → pass-2:59 correction to P3 (plugin grep: no `playsound|custom_sound|gang_upgrade|shop_purchase` refs; only hit `DatabaseManager.kt:383` rename); pass-2:66, rec-2:45.
@@ -56,18 +60,18 @@ Verified against `main` @ `5f22eb9` (2026-12-19). **Done** = commit/file evidenc
   Remaining: deeper reference resolution (model→texture, parent chains) and Java-regex/lang-file checks, which `scripts/validate_packs.py`'s docstring lists as out of scope.
   Owner-gating: none; all runs stay local (`scripts/local-check.sh`, never Actions — `8a0777d`).
 - **O8 — README ↔ tree consistency. Resolved in the issue #24 reconciliation. P2.**
-  The README now states the current tree (v2.0.11, `[46,0]`–`[104,0]`, unpublished), the latest cut release (v2.0.9), the legacy mutable `textures` tag, the local-check gate (Actions permanently off), and the per-entry content-identity rebuild guarantee; the deleted per-format zips row is gone. Re-open this item on any future drift; code and tree win over prose.
+  The README now states the current tree (v2.0.11, `[46,0]`–`[104,0]`, published as the `v2.0.11` release asset — D13), the latest cut release (v2.0.11), the still-served pack (v2.0.9 until the §3-C1 repoint), the legacy mutable `textures` tag, the local-check gate (Actions permanently off), and the per-entry content-identity rebuild guarantee; the deleted per-format zips row is gone (`README.md:32-34`, updated in `75038f5`). Re-open this item on any future drift; code and tree win over prose.
 - **O9 — Version statement. Resolved in the issue #24 reconciliation. P2.**
-  README now carries one statement: tree v2.0.11 (`[46,0]`–`[104,0]`, unpublished) / latest cut release v2.0.9 / plugin repoint owed after the next cut. Update it at every release so tree, release notes and plugin config never disagree; the cross-repo "server runs X, client Y" statement is §3-C7.
-- **O10 — Tree-zip policy (rec 4 remainder). P2/P3.** Source: code-review:31,47. `v2.0.9` tag done (D10) but `resourcepack.zip` (45.97 MB @ `5f22eb9`) is still committed (`git ls-files`); no unpacked source tree exists (code-review:8).
+  README now carries one statement: tree v2.0.11 (`[46,0]`–`[104,0]`, published as the v2.0.11 asset) / latest cut release v2.0.11 / served v2.0.9, with the plugin repoint to v2.0.11 owed (§3-C1). Update it at every release so tree, release notes and plugin config never disagree; the cross-repo "server runs X, client Y" statement is §3-C7.
+- **O10 — Tree-zip policy (rec 4 remainder). P2/P3.** Source: code-review:31,47. `v2.0.9`/`v2.0.11` tags done (D10, D13) but `resourcepack.zip` (45.97 MB @ `5f22eb9`; published as the v2.0.11 asset) is still committed (`git ls-files`); no unpacked source tree exists (code-review:8).
   Next: record keep-tree-as-source-of-record (the current README "Tree, release, served" stance) vs releases-only; releases-only needs an unpacked source workflow first.
   Owner-gating: owner call if policy flips; default = keep until source tree exists.
 
 ## 3. Cross-repo owed (not this repo)
 
-- **C1 — RomanicaPlugin:** `resource_pack.external-url` now points at the immutable `v2.0.9` BASE asset (verified 2026-12-19), while `external-url-effects`/`-legacy`/Bedrock still point at the mutable `textures` tag under the old repo slug. Repoint BASE once to O1's successor (URL + SHA-1) and EFFECTS/LEGACY/Bedrock as their immutable cuts land (pass-2:67, pass-3:82); don't repoint twice.
+- **C1 — RomanicaPlugin:** `resource_pack.external-url` still points at the immutable `v2.0.9` BASE asset (verified 2026-12-19), while `external-url-effects`/`-legacy`/Bedrock still point at the mutable `textures` tag under the old repo slug. The `v2.0.11` cut (D13, 2026-12-23) is the repoint target: switch BASE once to its asset URL + SHA-1 (`Romanica_TexturePack_v2.0.11_26.3_BASE.zip`, SHA-1 `c638fcf6217ec1202590dd120c6048ad61880b00`, 45,970,081 B, tag `v2.0.11`), and EFFECTS/LEGACY/Bedrock as their immutable cuts land (pass-2:67, pass-3:82); don't repoint twice.
 - **C2 — RomanicaPlugin:** Bedrock config line (`config.yml:1179` as of `docs/bedrock-v1-vs-v2.md` §4; nitpicks:9 cited `:1012`) is unread by `PackPushService` and `enabled: false`; the actual switch is the server's Geyser config. Align it after the owner decides, per §4.1/O3.
-- **C3 — RomanicaLauncher:** flip `packOptionWritesEnabled` to true + regenerate index + one green smoke, after O1's release is cut and served (Launcher #15 comment 2026-10-28). Already built launcher-side @ `19b5ce7`: BASE-on-by-default + high-detail mod toggle (smokes `40665373496`/`40666886835` PASS gated-off; `40663424467` FAIL caught O1). Don't rebuild.
+- **C3 — RomanicaLauncher:** flip `packOptionWritesEnabled` to true + regenerate index + one green smoke, after the v2.0.11 release (cut 2026-12-23, D13) is actually served — i.e. after the §3-C1 repoint (Launcher #15 comment 2026-10-28). Already built launcher-side @ `19b5ce7`: BASE-on-by-default + high-detail mod toggle (smokes `40665373496`/`40666886835` PASS gated-off; `40663424467` FAIL caught O1). Don't rebuild.
 - **C4 — Client (#28):** in-game "High-detail textures" switch in the Romanica menu (Launcher #15 §4 + boundary decision in its 2026-10-28 comment).
 - **C5 — Owner PC:** FPS/1%-low measurements, toggle off vs on, same scene (Launcher #15 §5). Not yet taken.
 - **C6 — Vote-site single source (owner call):** frontend 9 sites (`site.ts:26-34`) vs plugin 8+34 mostly-placeholder (`vote-sites.yml`) — nitpicks:20. Pick one owner; the other reads it.
