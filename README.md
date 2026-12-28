@@ -31,7 +31,7 @@ sha1sum resourcepack.zip   # put this in the plugin config with the new URL
 
 - **Tree (source of record):** `resourcepack.zip` self-describes v2.0.11, `min_format` [46,0] (1.21.4) to `max_format` [104,0] (26.4), `supported_formats` [46,104] (`scripts/build_pack.py` `DESCRIPTION`/`MIN_FORMAT`/`MAX_FORMAT`; `docs/resourcepack-26.4-prep.md`). It is **published as the v2.0.11 release asset** (content-identical, verified per entry); any change made after the cut stays unpublished until the next release.
 - **Latest cut release:** the immutable [v2.0.11 release](../../releases/tag/v2.0.11) (`Romanica_TexturePack_v2.0.11_26.3_BASE.zip`, SHA-1 c638fcf6217ec1202590dd120c6048ad61880b00, 45,970,081 B).
-- **Served:** the RomanicaPlugin config still points `resource_pack.external-url` at the v2.0.9 asset. Repointing it (URL + SHA-1) to v2.0.11 is the cross-repo follow-up after this cut; the live server URL is set outside this repo (plugin config / `server.properties`).
+- **Served:** RomanicaPlugin's config `resource_pack.external-url` points at the v2.0.11 release asset (`Romanica_TexturePack_v2.0.11_26.3_BASE.zip`, commit `43300cb`). That config has `resource_pack.enabled: false`; the live pack URL is owned by the server's vanilla `server.properties` pack push, outside this repo, and its URL is not verified here.
 
 Cutting a release is an owner decision. Release assets are immutable: never re-upload, replace or delete an asset on an existing tag.
 
