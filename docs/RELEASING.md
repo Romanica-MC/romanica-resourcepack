@@ -61,10 +61,15 @@ python scripts/release_manifest.py --verify <source.zip> <downloaded-asset.zip>
 # expect: differences: 0
 ```
 
-For the in-flight EFFECTS asset, the published values already live in
-[`docs/effects-26.4-release-notes.md`](effects-26.4-release-notes.md)
-(SHA-1 `2a7e638f06896ed74d1bfbabe90d673d8abde0da`, size 53,198,948 bytes);
-copy them from there rather than re-measuring.
+For the in-flight EFFECTS asset, the patched zip is rebuilt on the owner's
+machine with `scripts/fix_effects_pack.py`, so its zlib stream — and therefore
+its raw SHA-1/size — can differ from the factory's rebuild even though the
+content is identical. Run `python scripts/release_manifest.py <patched.zip>` on
+the exact bytes you will upload and publish those values. The numbers in
+[`docs/effects-26.4-release-notes.md`](effects-26.4-release-notes.md) (SHA-1
+`2a7e638f06896ed74d1bfbabe90d673d8abde0da`, size 53,198,948 bytes) are only the
+factory's sample for its own rebuild; replace them in the notes with your
+measured values before publishing.
 
 ## 3. Asset naming and tags
 
@@ -124,7 +129,10 @@ gh release create "effects-v<X.Y.Z>" \
 ```
 
 The notes file already carries the SHA-1, size, entry count and in-game checks
-owed, so do not duplicate that content into the release body.
+owed, so do not duplicate that content into the release body. Before the
+`gh release create` above, run `python scripts/release_manifest.py
+<patched.zip>` on the exact bytes to upload and replace the factory sample
+values in the notes' "Asset" table with the measured ones (see §2).
 
 ## 6. Post-release follow-ups
 
