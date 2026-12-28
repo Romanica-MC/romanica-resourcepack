@@ -162,9 +162,9 @@ update `75038f5` (PR #212), which records the cut after it was published.
 - **Validator edge-case tickets are on hold.** The owner directed
   (2026-12-19, restated 2026-12-22) that rare-case checker tickets stay held
   and no new ones are filed unless a real shipped pack file is affected
-  (`docs/BACKLOG.md` §2-O7; issue #186 records the directive and the BACKLOG
-  update is still open). The 17 open PNG/Ogg/JSON checker issues carry
-  `factory:hold` and are not to be built for this release.
+  (`docs/BACKLOG.md` §2-O7, recorded by PR #236). The 10 open PNG/Ogg/JSON
+  checker tickets that carry `factory:hold` (#83, #87, #116, #120, #121, #129,
+  #130, #133, #170, #172) are not to be built for this release.
 - **In-game verification is still owed.** No client exists in the factory
   environment, so the owner checklist in
   [`docs/resourcepack-26.4-prep.md`](resourcepack-26.4-prep.md) has not been
