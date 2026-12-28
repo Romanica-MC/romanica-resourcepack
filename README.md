@@ -21,11 +21,11 @@ BASE distribution is the immutable versioned releases, each with its own tag and
 python3 scripts/build_pack.py resourcepack.zip resourcepack.new.zip
 mv resourcepack.new.zip resourcepack.zip
 python3 scripts/validate_packs.py
-scripts/local-check.sh   # validate + rebuild + per-entry content compare
+scripts/local-check.sh              # validate + rebuild + per-entry content compare
+scripts/local-check.sh --with-tests # also runs the unit tests; required for release and validator changes
 sha1sum resourcepack.zip   # put this in the plugin config with the new URL
 ```
-
-`build_pack.py` on its own output is content-identical per entry and in the file list, so the SHA-1 only changes when the content does. The zip bytes can still differ across Python/zlib builds; `scripts/local-check.sh` therefore compares per-entry content, not raw bytes (`scripts/release_manifest.py --verify` is the same proof for a release asset).
+`build_pack.py` on its own output is content-identical per entry and in the file list, so the SHA-1 only changes when the content does. The zip bytes can still differ across Python/zlib builds; `scripts/local-check.sh` therefore compares per-entry content, not raw bytes (`scripts/release_manifest.py --verify` is the same proof for a release asset). To see what the build drops, run `python3 scripts/build_pack.py <input.zip> <output.zip> --list-dropped`; it lists the entries the build drops and prints a dropped count (it still writes the output zip).
 
 ## Tree, release, served
 
@@ -34,3 +34,10 @@ sha1sum resourcepack.zip   # put this in the plugin config with the new URL
 - **Served:** the RomanicaPlugin config still points `resource_pack.external-url` at the v2.0.9 asset. Repointing it (URL + SHA-1) to v2.0.11 is the cross-repo follow-up after this cut; the live server URL is set outside this repo (plugin config / `server.properties`).
 
 Cutting a release is an owner decision. Release assets are immutable: never re-upload, replace or delete an asset on an existing tag.
+
+## Docs
+
+- [`docs/RELEASING.md`](docs/RELEASING.md) — the single runbook for cutting a BASE or EFFECTS release.
+- [`docs/pack-formats.md`](docs/pack-formats.md) — the Minecraft version to resource-pack-format table and `pack.mcmeta` field rules.
+- [`docs/pack-inventory.md`](docs/pack-inventory.md) — counts for `resourcepack.zip` by top-level area and extension, the largest entries, and duplicate PNG groups.
+- [`docs/BACKLOG.md`](docs/BACKLOG.md) — the status board for done, open, cross-repo and owner-decision work.
