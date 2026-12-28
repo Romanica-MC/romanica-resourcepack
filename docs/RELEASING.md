@@ -82,8 +82,8 @@ tree (`*_EFFECTS.zip` is gitignored). BASE is the only zip committed.
 ## 4. BASE release
 
 Replace `<X.Y.Z>` with the pack version (the value in `scripts/build_pack.py`
-`DESCRIPTION`, e.g. the in-flight `2.0.11`) and `<mcversion>` with the
-Minecraft version (e.g. `26.4`). `<sha1>` / `<bytes>` come from §2;
+`DESCRIPTION`, e.g. `2.0.12` after the published `2.0.11`) and `<mcversion>`
+with the Minecraft version (e.g. `26.4`). `<sha1>` / `<bytes>` come from §2;
 `<commit-sha>` is the commit containing the metadata change.
 
 ```sh
