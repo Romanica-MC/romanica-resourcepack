@@ -1847,6 +1847,19 @@ ITEM_MODEL_TYPES = frozenset({
 ATLAS_SOURCE_TYPES = frozenset({
     "directory", "single", "filter", "unstitch", "paletted_permutations",
 })
+# Known special-model subtypes and their required fields (wiki
+# "Items model definition" 2.8, shipped-shape table).
+SPECIAL_MODEL_TYPES = frozenset({
+    "banner", "bell", "book", "chest", "conduit",
+    "copper_golem_statue", "decorated_pot", "end_cube", "head",
+    "player_head", "shield", "shulker_box", "trident",
+})
+SPECIAL_MODEL_REQUIRED = {
+    "banner": "color",
+    "chest": "texture",
+    "head": "kind",
+    "shulker_box": "texture",
+}
 
 
 def _is_definition_path(name: str, category: str) -> bool:
@@ -1910,6 +1923,31 @@ def check_items(where: str, entries: dict) -> None:
                     f"{where}: {name}: items definition minecraft:special "
                     f"nested model.type must be a string, "
                     f"got {nested.get('type')!r}")
+            else:
+                nested_type = nested["type"]
+                bare_nested = (nested_type[len("minecraft:"):]
+                               if nested_type.startswith("minecraft:")
+                               else nested_type)
+                if bare_nested not in SPECIAL_MODEL_TYPES:
+                    errors.append(
+                        f"{where}: {name}: items definition "
+                        f"minecraft:special nested model.type {nested_type!r} "
+                        f"is not a known special model type "
+                        f"({', '.join(sorted(SPECIAL_MODEL_TYPES))})")
+                else:
+                    required = SPECIAL_MODEL_REQUIRED.get(bare_nested)
+                    if required is not None:
+                        if required not in nested:
+                            errors.append(
+                                f"{where}: {name}: items definition "
+                                f"minecraft:special nested {bare_nested} "
+                                f"requires string '{required}'")
+                        elif not isinstance(nested[required], str):
+                            errors.append(
+                                f"{where}: {name}: items definition "
+                                f"minecraft:special nested {bare_nested} "
+                                f"'{required}' must be a string, "
+                                f"got {nested[required]!r}")
         elif mtype == "minecraft:select":
             prop = model.get("property")
             if not isinstance(prop, str):
@@ -1923,11 +1961,31 @@ def check_items(where: str, entries: dict) -> None:
                     f"'cases' must be a list, got {cases!r}")
             else:
                 for pos, case in enumerate(cases):
+                    case_label = f"minecraft:select cases[{pos}]"
                     if not isinstance(case, dict):
                         errors.append(
                             f"{where}: {name}: items definition "
-                            f"minecraft:select cases[{pos}] must be an "
+                            f"{case_label} must be an "
                             f"object, got {case!r}")
+                        continue
+                    if "when" not in case:
+                        errors.append(
+                            f"{where}: {name}: items definition "
+                            f"{case_label}: 'when' is required")
+                    elif not isinstance(case["when"], (str, list)):
+                        errors.append(
+                            f"{where}: {name}: items definition "
+                            f"{case_label}: 'when' must be a string or list, "
+                            f"got {case['when']!r}")
+                    if "model" not in case:
+                        errors.append(
+                            f"{where}: {name}: items definition "
+                            f"{case_label}: 'model' is required")
+                    elif not isinstance(case["model"], dict):
+                        errors.append(
+                            f"{where}: {name}: items definition "
+                            f"{case_label}: 'model' must be an object, "
+                            f"got {case['model']!r}")
 
 
 def check_equipment(where: str, entries: dict) -> None:
@@ -2074,13 +2132,30 @@ def check_atlases(where: str, entries: dict) -> None:
                             f"{where}: {name}: atlas definition {at} "
                             f"directory: '{field}' must be a string, "
                             f"got {source.get(field)!r}")
+            elif bare == "filter":
+                for field in ("namespace", "path"):
+                    if field in source and not isinstance(source[field], str):
+                        errors.append(
+                            f"{where}: {name}: atlas definition {at} "
+                            f"filter: '{field}' must be a string, "
+                            f"got {source[field]!r}")
             elif bare == "single":
                 if not isinstance(source.get("resource"), str):
                     errors.append(
                         f"{where}: {name}: atlas definition {at} single: "
                         f"'resource' must be a string, "
                         f"got {source.get('resource')!r}")
+                if "sprite" in source and not isinstance(source["sprite"], str):
+                    errors.append(
+                        f"{where}: {name}: atlas definition {at} single: "
+                        f"'sprite' must be a string, "
+                        f"got {source['sprite']!r}")
             elif bare == "paletted_permutations":
+                if "separator" in source and not isinstance(source["separator"], str):
+                    errors.append(
+                        f"{where}: {name}: atlas definition {at} "
+                        f"paletted_permutations: 'separator' must be a "
+                        f"string, got {source['separator']!r}")
                 if not isinstance(source.get("palette_key"), str):
                     errors.append(
                         f"{where}: {name}: atlas definition {at} "
@@ -2155,6 +2230,42 @@ def _check_blockstate_variant(where: str, name: str, label: str, value) -> None:
         errors.append(
             f"{where}: {name}: blockstate {label}: 'uvlock' must be a "
             f"boolean, got {value['uvlock']!r}")
+    if "weight" in value:
+        weight = value["weight"]
+        if not _is_int(weight) or weight <= 0:
+            errors.append(
+                f"{where}: {name}: blockstate {label}: 'weight' must be "
+                f"a positive integer, got {weight!r}")
+
+
+def _check_blockstate_variant_key(where: str, name: str, key) -> None:
+    """Validate the syntax of a variants key (issue #162)."""
+    if key == "":
+        return
+    if not isinstance(key, str):
+        errors.append(
+            f"{where}: {name}: blockstate variant key {key!r} must be a "
+            f"string")
+        return
+    seen = set()
+    for part in key.split(","):
+        if part.count("=") != 1:
+            errors.append(
+                f"{where}: {name}: blockstate variant key {key!r}: "
+                f"malformed property=value part {part!r}")
+            return
+        prop, value = part.split("=", 1)
+        if not prop or not value:
+            errors.append(
+                f"{where}: {name}: blockstate variant key {key!r}: "
+                f"property and value must be non-empty")
+            return
+        if prop in seen:
+            errors.append(
+                f"{where}: {name}: blockstate variant key {key!r}: "
+                f"repeated property {prop!r}")
+            return
+        seen.add(prop)
 
 
 def _check_blockstate_variant_value(where: str, name: str, label: str,
@@ -2223,6 +2334,7 @@ def check_blockstates(where: str, entries: dict) -> None:
                     f"object, got {variants!r}")
                 continue
             for variant, value in variants.items():
+                _check_blockstate_variant_key(where, name, variant)
                 _check_blockstate_variant_value(
                     where, name, f"variant {variant!r}", value)
         else:
@@ -2253,22 +2365,24 @@ def check_blockstates(where: str, entries: dict) -> None:
 
 
 def check_models(where: str, entries: dict) -> None:
-    """Model definitions (issue #110): type-shape only, per the Wiki
+    """Model definitions (issues #110, #165, #170), per the Wiki
     "Model" spec (https://minecraft.wiki/w/Model): the root is an
     object; "parent", "credit" and "gui_light" are strings when
     present; "ambientocclusion" is a boolean when present; "textures"
     is an object whose values are strings or, since 26.1, compounds
     with a required string "sprite" and an optional boolean
-    "force_translucent" when present; "elements" is an array of
+    "force_translucent" when present; "display" and element "rotation"
+    have the documented transform shapes; "elements" is an array of
     objects when present, each with "from"/"to" arrays of exactly 3
     numbers when present and "faces" an object when present whose
-    values are objects with a string "texture" when present. An empty
-    {} root is a loadable empty model and passes. Display transforms,
-    overrides, element rotation objects, uv/tintindex and
-    parent/texture reference resolution are out of scope.
+    values are objects with a string "texture" when present. In-pack
+    parent chains and texture variables are resolved; a parent outside
+    this pack stops resolution quietly. An empty {} root is loadable.
+    Overrides and uv/tintindex stay out of scope.
 
     entries: name -> bytes for one pack (zip contents or loose tree).
     """
+    models = []
     for name in sorted(entries):
         parts = name.split("/")
         if not (len(parts) >= 4 and parts[0] == "assets" and parts[1]
@@ -2284,6 +2398,7 @@ def check_models(where: str, entries: dict) -> None:
                 f"{where}: {name}: model root must be an object, "
                 f"got {parsed!r}")
             continue
+        models.append((name, parsed))
         for field in ("parent", "credit", "gui_light"):
             if field in parsed and not isinstance(parsed[field], str):
                 errors.append(
@@ -2348,6 +2463,45 @@ def check_models(where: str, entries: dict) -> None:
                                     f"{where}: {name}: model {label}: "
                                     f"'{field}' must be an array of "
                                     f"exactly 3 numbers, got {value!r}")
+                    if "rotation" in element:
+                        rotation = element["rotation"]
+                        rotation_label = f"{label}.rotation"
+                        if not isinstance(rotation, dict):
+                            errors.append(
+                                f"{where}: {name}: model {rotation_label} "
+                                f"must be an object, got {rotation!r}")
+                        else:
+                            if "origin" in rotation:
+                                origin = rotation["origin"]
+                                if (not isinstance(origin, list)
+                                        or len(origin) != 3
+                                        or any(not _is_number(v)
+                                               for v in origin)):
+                                    errors.append(
+                                        f"{where}: {name}: model "
+                                        f"{rotation_label}: 'origin' must be "
+                                        f"an array of exactly 3 numbers, "
+                                        f"got {origin!r}")
+                            if ("axis" in rotation
+                                    and rotation["axis"] not in ("x", "y", "z")):
+                                errors.append(
+                                    f"{where}: {name}: model "
+                                    f"{rotation_label}: 'axis' must be x, y "
+                                    f"or z, got {rotation['axis']!r}")
+                            for field in ("angle", "x", "y", "z"):
+                                if (field in rotation
+                                        and not _is_number(rotation[field])):
+                                    errors.append(
+                                        f"{where}: {name}: model "
+                                        f"{rotation_label}: '{field}' must "
+                                        f"be a number, "
+                                        f"got {rotation[field]!r}")
+                            if ("rescale" in rotation
+                                    and type(rotation["rescale"]) is not bool):
+                                errors.append(
+                                    f"{where}: {name}: model "
+                                    f"{rotation_label}: 'rescale' must be a "
+                                    f"boolean, got {rotation['rescale']!r}")
                     if "faces" in element:
                         faces = element["faces"]
                         if not isinstance(faces, dict):
@@ -2366,6 +2520,132 @@ def check_models(where: str, entries: dict) -> None:
                                         f"{where}: {name}: model {face_label}: "
                                         f"'texture' must be a string, "
                                         f"got {face['texture']!r}")
+        if "display" in parsed:
+            _check_model_display(where, name, parsed["display"])
+    _check_model_references(where, models)
+
+
+MODEL_DISPLAY_POSITIONS = frozenset({
+    "thirdperson_righthand", "thirdperson_lefthand",
+    "firstperson_righthand", "firstperson_lefthand", "gui", "head",
+    "ground", "fixed", "on_shelf",
+})
+
+
+def _check_model_display(where: str, name: str, display) -> None:
+    if not isinstance(display, dict):
+        errors.append(
+            f"{where}: {name}: model 'display' must be an object, "
+            f"got {display!r}")
+        return
+    for position, transform in display.items():
+        if position not in MODEL_DISPLAY_POSITIONS:
+            errors.append(
+                f"{where}: {name}: model display position {position!r} "
+                f"is not one of {', '.join(sorted(MODEL_DISPLAY_POSITIONS))}")
+            continue
+        if not isinstance(transform, dict):
+            errors.append(
+                f"{where}: {name}: model display[{position!r}] must be "
+                f"an object, got {transform!r}")
+            continue
+        for field in ("rotation", "translation", "scale"):
+            if field not in transform:
+                continue
+            value = transform[field]
+            if (not isinstance(value, list) or len(value) != 3
+                    or any(not _is_number(v) for v in value)):
+                errors.append(
+                    f"{where}: {name}: model display[{position!r}] "
+                    f"'{field}' must be an array of exactly 3 numbers, "
+                    f"got {value!r}")
+
+
+def _normalize_model_id(ref: str) -> str:
+    if ":" in ref:
+        return ref
+    return f"minecraft:{ref}"
+
+
+def _model_id_from_entry(name: str) -> str:
+    parts = name.split("/")
+    return f"{parts[1]}:{'/'.join(parts[3:])[:-5]}"
+
+
+def _check_model_references(where: str, models: list) -> None:
+    model_by_id = {
+        _model_id_from_entry(name): (name, parsed)
+        for name, parsed in models
+    }
+    for name, parsed in models:
+        model_id = _model_id_from_entry(name)
+        chain = [model_id]
+        current = parsed
+        external_parent = False
+        while True:
+            parent = current.get("parent")
+            if not isinstance(parent, str):
+                break
+            parent_id = _normalize_model_id(parent)
+            if parent_id not in model_by_id:
+                external_parent = True
+                break
+            if parent_id in chain:
+                cycle = chain + [parent_id]
+                errors.append(
+                    f"{where}: {name}: model parent cycle: "
+                    f"{' -> '.join(cycle)}")
+                break
+            chain.append(parent_id)
+            current = model_by_id[parent_id][1]
+        if external_parent:
+            continue
+        defined = {}
+        references = []
+        for chain_id in reversed(chain):
+            chain_name, chain_model = model_by_id[chain_id]
+            textures = chain_model.get("textures")
+            if isinstance(textures, dict):
+                for var, value in textures.items():
+                    defined[var] = value
+                    if isinstance(value, str) and value.startswith("#"):
+                        references.append((chain_name, value))
+            elements = chain_model.get("elements")
+            if isinstance(elements, list):
+                for element in elements:
+                    if not isinstance(element, dict):
+                        continue
+                    faces = element.get("faces")
+                    if not isinstance(faces, dict):
+                        continue
+                    for face in faces.values():
+                        if (isinstance(face, dict)
+                                and isinstance(face.get("texture"), str)
+                                and face["texture"].startswith("#")):
+                            references.append((chain_name, face["texture"]))
+        for ref_name, ref in references:
+            if ref[1:] not in defined:
+                errors.append(
+                    f"{where}: {ref_name}: model undefined texture "
+                    f"variable {ref!r}")
+        for var, value in defined.items():
+            if not (isinstance(value, str) and value.startswith("#")):
+                continue
+            visited = [var]
+            target = value[1:]
+            while target in defined:
+                target_value = defined[target]
+                if not (isinstance(target_value, str)
+                        and target_value.startswith("#")):
+                    break
+                if target in visited:
+                    cycle = visited[visited.index(target):] + [target]
+                    errors.append(
+                        f"{where}: {name}: model texture variable cycle: "
+                        f"{' -> '.join('#' + v for v in cycle)}")
+                    break
+                visited.append(target)
+                target = target_value[1:]
 
 
 # Known font provider types, bare (after stripping an optional

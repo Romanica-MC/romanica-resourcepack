@@ -115,6 +115,31 @@ class BlockstateSemanticsTests(unittest.TestCase):
                  "apply": {"model": "minecraft:block/carved_pumpkin", "y": 90}}]}}),
             "valid multipart")
 
+    def test_weight_valid_and_invalid(self):
+        for value in ({"variants": {"": {"model": "minecraft:block/stone", "weight": 2}}},
+                      {"variants": {"": [{"model": "minecraft:block/stone", "weight": 2}]}},
+                      {"multipart": [{"apply": [{"model": "minecraft:block/stone", "weight": 2}]}]}):
+            self.assertPasses(run_zip({BLOCKSTATE: value}), "valid weight")
+        for weight in ("2", 1.5, True, -1, 0):
+            for fixture in ({"variants": {"": {"model": "minecraft:block/stone", "weight": weight}}},
+                            {"multipart": [{"apply": [{"model": "minecraft:block/stone", "weight": weight}]}]}):
+                rc, out = run_zip({BLOCKSTATE: fixture})
+                self.assertEqual(rc, 1, out)
+                self.assertIn(BLOCKSTATE, out)
+                self.assertIn("weight", out)
+
+    def test_variant_keys_valid_and_invalid(self):
+        for key in ("", "facing=north,waterlogged=false"):
+            self.assertPasses(run_zip({BLOCKSTATE: {"variants": {key: dict(VALID_VARIANT)}}}),
+                              "valid variant key")
+        for key in ("facing:north", "a=b=c", "=north", "facing=",
+                    "facing=north,facing=south"):
+            for value in (dict(VALID_VARIANT), [dict(VALID_VARIANT)]):
+                rc, out = run_zip({BLOCKSTATE: {"variants": {key: value}}})
+                self.assertEqual(rc, 1, out)
+                self.assertIn(BLOCKSTATE, out)
+                self.assertIn(key, out)
+
     # --- issue #105 planted fixtures (zip) ---
 
     def test_bad_blockstates_fail(self):

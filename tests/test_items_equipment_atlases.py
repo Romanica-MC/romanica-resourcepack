@@ -208,6 +208,49 @@ class ItemsDefinitionTest(DefinitionTestCase):
                 self.assertFailsWith({ITEMS: {"model": bad_model}},
                                      ITEMS, "cases")
 
+    def test_select_case_fields_are_validated(self):
+        for case in ({"model": {"type": "minecraft:model"}},
+                     {"when": ["x"]},
+                     {"when": 123, "model": {"type": "minecraft:model"}},
+                     {"when": "x", "model": "not-an-object"}):
+            with self.subTest(case=case):
+                self.assertFailsWith(
+                    {ITEMS: {"model": {"type": "minecraft:select",
+                                        "property": "x", "cases": [case]}}},
+                    ITEMS, "cases[0]")
+        self.assertPasses({ITEMS: {"model": {
+            "type": "minecraft:select", "property": "x",
+            "cases": [{"when": ["x", "y"],
+                       "model": {"type": "minecraft:model"}}]}}})
+
+    def test_special_type_and_required_fields_are_validated(self):
+        known = {
+            "banner": {"color": "black"},
+            "bell": {}, "book": {}, "chest": {"texture": "normal"},
+            "conduit": {}, "copper_golem_statue": {},
+            "decorated_pot": {}, "end_cube": {}, "head": {"kind": "player"},
+            "player_head": {}, "shield": {}, "shulker_box": {"texture": "normal"},
+            "trident": {},
+        }
+        for subtype, fields in known.items():
+            with self.subTest(subtype=subtype):
+                self.assertPasses({ITEMS: {"model": {
+                    "type": "minecraft:special", "base": "minecraft:item/x",
+                    "model": {"type": f"minecraft:{subtype}", **fields}}}})
+        for bad in ({"type": "minecraft:bogus"},
+                    {"type": "minecraft:banner"},
+                    {"type": "minecraft:banner", "color": 7},
+                    {"type": "minecraft:shulker_box"},
+                    {"type": "minecraft:shulker_box", "texture": 7},
+                    {"type": "minecraft:chest"},
+                    {"type": "minecraft:chest", "texture": 7},
+                    {"type": "minecraft:head"},
+                    {"type": "minecraft:head", "kind": 7}):
+            with self.subTest(bad=bad):
+                self.assertFailsWith({ITEMS: {"model": {
+                    "type": "minecraft:special", "base": "minecraft:item/x",
+                    "model": bad}}}, ITEMS, "special")
+
     def test_shipped_shapes_pass(self):
         self.assertPasses({ITEMS: SPECIAL})
         self.assertPasses({ITEMS: SELECT})
@@ -345,6 +388,32 @@ class AtlasesDefinitionTest(DefinitionTestCase):
             with self.subTest(source=source):
                 self.assertFailsWith({ATLASES: {"sources": [source]}},
                                      ATLASES, "resource")
+
+    def test_optional_atlas_source_strings_are_checked(self):
+        cases = (
+            ({"type": "filter", "namespace": 5}, "namespace"),
+            ({"type": "filter", "path": True}, "path"),
+            ({"type": "single", "resource": "block/stone", "sprite": 9},
+             "sprite"),
+            ({"type": "paletted_permutations", "palette_key": "x",
+              "permutations": {}, "textures": [], "separator": 7},
+             "separator"),
+        )
+        for source, field in cases:
+            with self.subTest(source=source):
+                self.assertFailsWith({ATLASES: {"sources": [source]}},
+                                     ATLASES, field)
+        self.assertPasses({
+            ATLASES: {"sources": [
+                {"type": "filter", "namespace": "minecraft", "path": "block"},
+                {"type": "single", "resource": "block/stone", "sprite": "stone"},
+                {"type": "paletted_permutations", "palette_key": "x",
+                 "permutations": {}, "textures": [], "separator": "-"},
+                {"type": "filter"},
+                {"type": "single", "resource": "block/stone"},
+            ]},
+            "assets/minecraft/textures/x.png": TINY_PNG,
+        })
 
     def test_paletted_permutations_required_fields_fail(self):
         good = {"palette_key": "minecraft:trims/color_palettes/trim_palette",
