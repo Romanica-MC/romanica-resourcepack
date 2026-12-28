@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate every resource pack in the repo.
 
-    python3 scripts/validate_packs.py [root]
+    python scripts/validate_packs.py [root]
 
 Checks, for loose files in the tree and for every entry inside every *.zip:
   - each .json / .mcmeta parses as JSON

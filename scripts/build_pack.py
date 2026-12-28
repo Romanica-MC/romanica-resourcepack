@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild a resource pack zip deterministically.
 
-    python3 scripts/build_pack.py <input.zip> <output.zip> [--list-dropped]
+    python scripts/build_pack.py <input.zip> <output.zip> [--list-dropped]
 
 Drops the junk entries listed in packzip, sets the pack.mcmeta description, and
 writes every entry in sorted order with a fixed timestamp, fixed permissions and
