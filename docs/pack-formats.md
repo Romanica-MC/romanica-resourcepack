@@ -66,7 +66,9 @@ enforced here by `check_pack_mcmeta` in `scripts/validate_packs.py`.
 - The 65 line (resource format; the data pack equivalent is 82):
   - Declared range includes a format **below 65**: `pack_format` and
     `supported_formats` are **required** for older clients.
-  - Declared range starts at **65 or higher**: both fields **must be absent**.
+  - Declared range starts at **65 or higher**: `supported_formats` **must be
+    absent**. `pack_format` is optional (keep it if it lies inside the declared
+    range, as the EFFECTS pack does).
 - Overlays follow the same threshold: each overlay needs `min_format` and
   `max_format`, and the legacy `formats` field is required for all overlays if
   any overlay range includes a format below 65, and forbidden otherwise.
