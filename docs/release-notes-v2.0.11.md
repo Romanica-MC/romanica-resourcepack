@@ -14,8 +14,10 @@ its pre-cut `a766b6f` evidence snapshot is kept, labelled, under "Version".
 **Release version: `v2.0.11` (BASE edition, Minecraft 26.3) - published 2026-12-23.**
 Latest released BASE version: `v2.0.11` (tag `v2.0.11`, target `506b70f`, asset
 `Romanica_TexturePack_v2.0.11_26.3_BASE.zip`). The previous cut was `v2.0.9`
-(tag `v2.0.9`, asset `Romanica_TexturePack_v2.0.9_26.2_BASE.zip`); it is still the
-served asset until the RomanicaPlugin repoint (`README.md:34`).
+(tag `v2.0.9`, asset `Romanica_TexturePack_v2.0.9_26.2_BASE.zip`). RomanicaPlugin's
+`resource_pack.external-url` points at the `v2.0.11` asset (commit `43300cb`,
+`README.md:34`); `resource_pack.enabled` is `false`, and the live pack URL is owned by the
+server's vanilla `server.properties` pack push outside this repo, not verified here.
 
 `v2.0.10` was never released: the tree moved straight to `v2.0.11`, and `v2.0.11`
 is now cut. The tree zip, `README.md`, `docs/RELEASING.md` and `docs/BACKLOG.md`
@@ -172,9 +174,10 @@ update `75038f5` (PR #212), which records the cut after it was published.
   recommends keeping v1 served until v2 is smoke-tested on a Bedrock client
   (`docs/BACKLOG.md` §2-O3, [`docs/bedrock-v1-vs-v2.md`](bedrock-v1-vs-v2.md)
   §5); nothing was deleted or repointed.
-- **Post-release work still owed** (after the cut): RomanicaPlugin's
-  `resource_pack.external-url` + pinned SHA-1 repoint to the `v2.0.11` asset
-  (served is still the v2.0.9 asset until it lands) and the launcher
+- **Post-release work still owed** (after the cut): the launcher
   `packOptionWritesEnabled` flip, which waits until the new pack is served
-  (`docs/BACKLOG.md` §3-C1/C3, `docs/RELEASING.md` §6). The README "Tree,
+  (`docs/BACKLOG.md` §3-C3, `docs/RELEASING.md` §6), and the in-game checks
+  listed above (`docs/resourcepack-26.4-prep.md`). RomanicaPlugin's
+  `resource_pack.external-url` already points at the `v2.0.11` asset (`43300cb`,
+  `README.md:34`); the live URL is owned outside this repo. The README "Tree,
   release, served" update is done (`75038f5`, PR #212).
