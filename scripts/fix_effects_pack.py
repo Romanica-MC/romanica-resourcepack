@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch the EFFECTS pack zip for Minecraft 26.4, deterministically.
 
-    python3 scripts/fix_effects_pack.py <input.zip> <output.zip>
+    python scripts/fix_effects_pack.py <input.zip> <output.zip>
 
 Input is the release-only EFFECTS asset (MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip
 on the `textures`/`v2.0.1` releases; it is never committed to this tree).

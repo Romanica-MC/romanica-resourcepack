@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Release manifest and content-identity check for resource pack zips.
 
-    python3 scripts/release_manifest.py <zip> [<zip> ...]
-    python3 scripts/release_manifest.py --verify <expected.zip> <actual.zip>
+    python scripts/release_manifest.py <zip> [<zip> ...]
+    python scripts/release_manifest.py --verify <expected.zip> <actual.zip>
 
 Manifest mode prints, per zip, the fields a release note publishes: file name,
 entry count, zip bytes, unpacked bytes, SHA-1 and SHA-256. It accepts a
