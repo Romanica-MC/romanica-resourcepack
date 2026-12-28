@@ -5,10 +5,14 @@
 
 Drops the junk entries listed in packzip, sets the pack.mcmeta description, and
 writes every entry in sorted order with a fixed timestamp, fixed permissions and
-the same compression, so the same input always gives a byte-identical output
-(and the same SHA-1). The plugin pins that SHA-1, so an accidental rebuild must
-not change it. A source zip with duplicate entry names is refused (which copy a
-client loads is loader-dependent), before any output is written.
+the same compression, so the same input is deterministic within a given
+Python/zlib build. Across Python/zlib builds the zip bytes (and therefore the
+SHA-1) can differ while the content stays identical per entry and in the file
+list; `scripts/release_manifest.py --verify` and `scripts/local-check.sh` prove
+that per-entry content identity. The plugin pins the SHA-1, so compare it before
+serving an accidental rebuild. A source zip with duplicate entry names is
+refused (which copy a client loads is loader-dependent), before any output is
+written.
 """
 import json
 import re

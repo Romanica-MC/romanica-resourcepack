@@ -4,8 +4,10 @@
 Both scripts/build_pack.py (BASE rebuild) and scripts/fix_effects_pack.py
 (EFFECTS patch) drop the same known converter/legacy leftovers and write every
 kept entry in sorted order with a fixed timestamp, fixed permissions and the
-same compression, so the same input always gives a byte-identical output (and
-the same SHA-1).
+same compression. Within a given Python/zlib build the output is deterministic;
+across Python/zlib builds the zip bytes (and therefore the SHA-1) can differ
+while the content stays identical per entry and in the file list, which
+`scripts/release_manifest.py --verify` and `scripts/local-check.sh` prove.
 
 Each script keeps its own pack.mcmeta transform (build_pack.set_description vs
 fix_effects_pack.fix_mcmeta) and passes it to build(); CLI shapes and stdout

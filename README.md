@@ -25,7 +25,7 @@ scripts/local-check.sh              # validate + rebuild + per-entry content com
 scripts/local-check.sh --with-tests # also runs the unit tests; required for release and validator changes
 sha1sum resourcepack.zip   # put this in the plugin config with the new URL
 ```
-`build_pack.py` on its own output is content-identical per entry and in the file list, so the SHA-1 only changes when the content does. The zip bytes can still differ across Python/zlib builds; `scripts/local-check.sh` therefore compares per-entry content, not raw bytes (`scripts/release_manifest.py --verify` is the same proof for a release asset). To see what the build drops, run `python scripts/build_pack.py <input.zip> <output.zip> --list-dropped`; it lists the entries the build drops and prints a dropped count (it still writes the output zip).
+`build_pack.py` on its own output is content-identical per entry and in the file list, so the content only changes when the input does; the zip bytes (and therefore the SHA-1) can differ across Python/zlib builds. `scripts/local-check.sh` therefore compares per-entry content, not raw bytes (`scripts/release_manifest.py --verify` is the same proof for a release asset). To see what the build drops, run `python scripts/build_pack.py <input.zip> <output.zip> --list-dropped`; it lists the entries the build drops and prints a dropped count (it still writes the output zip).
 
 ## Tree, release, served
 
