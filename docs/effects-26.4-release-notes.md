@@ -13,7 +13,7 @@ Romanica EFFECTS release avoids skipping a number that never existed: it is
 simply the next version after the shipped v2.0.1. The earlier 26.3-targeted
 prep of the same v2.0.2 (patched `max_format [97, 1]`, SHA-1
 `6b058aa41658fbafec9e96ac6f8c2ef280c52fe7`) was never published either and is
-superseded by this 26.4 build, whose hashes are the ones below.
+superseded by this 26.4 build, whose factory-rebuild sample hashes are below.
 
 ## Asset
 
@@ -21,10 +21,19 @@ superseded by this 26.4 build, whose hashes are the ones below.
 | --- | --- |
 | File | `Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip` |
 | Release tag | `effects-v2.0.2` (new, immutable — never the mutable `textures` tag) |
-| SHA-1 | `2a7e638f06896ed74d1bfbabe90d673d8abde0da` |
-| SHA-256 | `d6c22533131edb071e64c348190990b2b324a5ba7f843509d087b1983fd6ecaa` |
-| Size | 53,198,948 bytes (50.73 MiB) |
+| SHA-1 (factory sample) | `2a7e638f06896ed74d1bfbabe90d673d8abde0da` |
+| SHA-256 (factory sample) | `d6c22533131edb071e64c348190990b2b324a5ba7f843509d087b1983fd6ecaa` |
+| Size (factory sample) | 53,198,948 bytes (50.73 MiB) |
 | Entries | 2,514 files (same set as the original; 0 dropped) |
+
+**The SHA-1, SHA-256 and size above are a factory-measured sample from the
+factory's own rebuild of this asset, valid only for those exact bytes.** zlib
+output varies across Python builds, so a rebuild on the owner's machine can
+produce different compressed bytes — and therefore a different raw SHA-1/size
+— while every entry's content is identical. Before publishing, run
+`python scripts/release_manifest.py <patched.zip>` on the exact bytes to upload
+and replace these values in this file with the measured ones (entry count and
+content identity do not change).
 
 Source asset: `MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip` from the `textures`
 release (an identical copy, same SHA-256, is on release `v2.0.1`):
@@ -74,9 +83,10 @@ Patched:
 ```
 
 Every other entry is byte-identical to the original (verified per-entry).
-`scripts/fix_effects_pack.py` does the rewrite deterministically (sorted
-entries, fixed 1980 timestamp, `ZIP_DEFLATED` level 9 — `build_pack.py`
-conventions) and drops only the known converter junk `build_pack.py` drops;
+`scripts/fix_effects_pack.py` does the rewrite deterministically within one
+Python/zlib build (sorted entries, fixed 1980 timestamp, `ZIP_DEFLATED` level 9
+— `build_pack.py` conventions; compressed bytes may still differ across Python
+builds) and drops only the known converter junk `build_pack.py` drops;
 the current EFFECTS asset contains none of it (0 drops).
 
 ## Why these format values
@@ -115,8 +125,10 @@ own cadence. Nothing on existing tags was deleted or replaced.
   new test pins `MAX_FORMAT` to `validate_packs.KNOWN_MAX_MAJOR/MINOR`).
 - Rebuilt from the real source asset (`textures`/`v2.0.1`, SHA-256 verified
   above) in a temp dir, not this tree: 2,514 → 2,514 entries, same file set,
-  **only `pack.mcmeta` differs**, output entries sorted. A second run is
-  byte-identical (deterministic), SHA-1 `2a7e638f…`.
+  **only `pack.mcmeta` differs**, output entries sorted. Re-running with the
+  same Python/zlib build reproduced the same bytes (factory sample SHA-1
+  `2a7e638f…`); a different Python/zlib build may compress differently, so
+  re-measure the bytes you actually upload with `scripts/release_manifest.py`.
 - `python scripts/validate_packs.py <dir with the patched zip>`: **6 errors,
   0 warnings**. All six are pre-existing uppercase entry names
   (`assets/minecraft/optifine/ctm/z_relieve2/circulo2_NRM.png` and
@@ -157,12 +169,19 @@ python scripts/fix_effects_pack.py \
   /tmp/effects/MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip \
   Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip
 python scripts/validate_packs.py <dir-containing-the-patched-zip>
+# Re-measure the exact bytes to upload; replace the sample SHA-1/SHA-256/size
+# in this file's "Asset" table with the printed values BEFORE gh release create.
+python scripts/release_manifest.py Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip
 gh release create effects-v2.0.2 Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip \
   --repo Romanica-MC/romanica-resourcepack \
   --title "Romanica EFFECTS v2.0.2 (26.4)" \
   --notes-file docs/effects-26.4-release-notes.md \
   --target <commit-containing-scripts/fix_effects_pack.py>
 ```
+
+The `--notes-file` above publishes this file as the release body, so the
+`release_manifest.py` values measured on the uploaded zip must be written into
+it first; do not publish the factory sample as the identity of different bytes.
 
 Refs: Romanica-MC/romanica-resourcepack#26, #1 (EFFECTS half),
 Romanica-MC/RomanicaLauncher#15 §1.
