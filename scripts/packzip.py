@@ -69,6 +69,9 @@ def dropped(name: str) -> bool:
     return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
 
 
+ERRORS = (OSError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error)
+
+
 def read_entries(src: str, *, refuse_duplicates: bool = False):
     """(sorted kept (name, bytes) entries, sorted dropped names) from src.
 
@@ -77,27 +80,30 @@ def read_entries(src: str, *, refuse_duplicates: bool = False):
     fix_effects do). Every occurrence of a duplicated name keeps its own
     payload, in source order.
     """
-    with zipfile.ZipFile(src) as zin:
-        # Sorting ZipInfos (not names) keeps duplicate occurrences in source
-        # order, and reading by ZipInfo reads that occurrence, not the last one.
-        infos = sorted(
-            (i for i in zin.infolist() if not i.filename.endswith("/")),
-            key=lambda i: i.filename,
-        )
-        names = [i.filename for i in infos if not dropped(i.filename)]
-        drops = sorted({i.filename for i in infos if dropped(i.filename)})
-        if "pack.mcmeta" not in names:
-            raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
-        if refuse_duplicates and len(names) != len(set(names)):
-            raise SystemExit(f"{src}: duplicate zip entries")
-        entries = []
-        for info in infos:
-            if dropped(info.filename):
-                continue
-            try:
-                entries.append((info.filename, zin.read(info)))
-            except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError) as exc:
-                raise SystemExit(f"{src}: cannot read zip entry {info.filename}: {exc}") from None
+    try:
+        with zipfile.ZipFile(src) as zin:
+            # Sorting ZipInfos (not names) keeps duplicate occurrences in source
+            # order, and reading by ZipInfo reads that occurrence, not the last one.
+            infos = sorted(
+                (i for i in zin.infolist() if not i.filename.endswith("/")),
+                key=lambda i: i.filename,
+            )
+            names = [i.filename for i in infos if not dropped(i.filename)]
+            drops = sorted({i.filename for i in infos if dropped(i.filename)})
+            if "pack.mcmeta" not in names:
+                raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
+            if refuse_duplicates and len(names) != len(set(names)):
+                raise SystemExit(f"{src}: duplicate zip entries")
+            entries = []
+            for info in infos:
+                if dropped(info.filename):
+                    continue
+                try:
+                    entries.append((info.filename, zin.read(info)))
+                except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError) as exc:
+                    raise SystemExit(f"{src}: cannot read zip entry {info.filename}: {exc}") from None
+    except ERRORS as exc:
+        raise SystemExit(f"{src}: {exc}") from None
     return entries, drops
 
 

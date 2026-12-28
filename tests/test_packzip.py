@@ -124,6 +124,27 @@ class PackzipTest(unittest.TestCase):
         self.assertIn("duplicate zip entries", str(caught.exception))
         self.assertFalse(dst.exists())
 
+    def test_non_zip_source_is_a_system_exit(self):
+        src, dst = self.dir / "in.tmp", self.dir / "out.zip"
+        src.write_bytes(b"not a zip")
+        with self.assertRaises(SystemExit) as caught:
+            packzip.build(str(src), str(dst), lambda raw: raw)
+        self.assertTrue(str(caught.exception).startswith(str(src)))
+        self.assertFalse(dst.exists())
+        with self.assertRaises(SystemExit) as caught2:
+            packzip.read_entries(str(src))
+        self.assertTrue(str(caught2.exception).startswith(str(src)))
+
+    def test_missing_source_is_a_system_exit(self):
+        src, dst = self.dir / "missing.zip", self.dir / "out.zip"
+        with self.assertRaises(SystemExit) as caught:
+            packzip.build(str(src), str(dst), lambda raw: raw)
+        self.assertTrue(str(caught.exception).startswith(str(src)))
+        self.assertFalse(dst.exists())
+        with self.assertRaises(SystemExit) as caught2:
+            packzip.read_entries(str(src))
+        self.assertTrue(str(caught2.exception).startswith(str(src)))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
