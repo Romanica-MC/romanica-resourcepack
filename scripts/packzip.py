@@ -11,6 +11,7 @@ Each script keeps its own pack.mcmeta transform (build_pack.set_description vs
 fix_effects_pack.fix_mcmeta) and passes it to build(); CLI shapes and stdout
 stay in the scripts.
 """
+import os
 import zipfile
 import zlib
 
@@ -108,13 +109,21 @@ def read_entries(src: str, *, refuse_duplicates: bool = False):
 
 
 def write_zip(dst: str, entries) -> None:
-    with zipfile.ZipFile(dst, "w") as zout:
-        for name, payload in entries:
-            info = zipfile.ZipInfo(name, date_time=FIXED_TIME)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3
-            info.external_attr = FILE_MODE << 16
-            zout.writestr(info, payload, compresslevel=9)
+    try:
+        with zipfile.ZipFile(dst, "w") as zout:
+            for name, payload in entries:
+                info = zipfile.ZipInfo(name, date_time=FIXED_TIME)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = FILE_MODE << 16
+                zout.writestr(info, payload, compresslevel=9)
+    except ERRORS as exc:
+        # Remove a half-written output so the caller cannot mistake it for a build.
+        try:
+            os.unlink(dst)
+        except OSError:
+            pass
+        raise SystemExit(f"{dst}: {exc}") from None
 
 
 def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False):

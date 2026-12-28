@@ -10,6 +10,7 @@ Run: python -m unittest tests.test_fix_effects_pack
 """
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -299,6 +300,26 @@ class BuildTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             quiet_build(src, dst)
         self.assertIn("min_format", str(cm.exception))
+        self.assertFalse(dst.exists())
+
+    def test_unwritable_output_is_a_clean_cli_error(self):
+        # Issue #260: missing output directory must be one clean line naming
+        # the output path, not a traceback, and must leave nothing at dst.
+        src = self.dir / "in.zip"
+        write_zip(src, [("pack.mcmeta", MCMETA), ("assets/x.png", b"one")])
+        dst = self.dir / "missing" / "out.zip"
+        with self.assertRaises(SystemExit) as cm:
+            quiet_build(src, dst)
+        self.assertTrue(str(cm.exception).startswith(str(dst)))
+        self.assertFalse(dst.exists())
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "fix_effects_pack.py"),
+             str(src), str(dst)],
+            capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1, result.stderr)
+        self.assertIn(str(dst), result.stderr)
         self.assertFalse(dst.exists())
 
 
