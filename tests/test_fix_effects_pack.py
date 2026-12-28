@@ -323,5 +323,61 @@ class BuildTest(unittest.TestCase):
         self.assertFalse(dst.exists())
 
 
+class NrmDropTest(unittest.TestCase):
+    PATHS = [
+        "assets/minecraft/optifine/ctm/z_relieve2/circulo2_NRM.png",
+        "assets/minecraft/optifine/ctm/z_relieve3/0big_NRM.png",
+        "assets/minecraft/optifine/ctm/z_relieve3/1big_NRM.png",
+        "assets/minecraft/optifine/ctm/z_relieve3/2big_NRM.png",
+        "assets/minecraft/optifine/ctm/z_relieve3/3big_NRM.png",
+        "assets/minecraft/optifine/ctm/z_relieve3/4big_NRM.png",
+    ]
+
+    def test_each_uppercase_nrm_is_dropped(self):
+        for p in self.PATHS:
+            with self.subTest(path=p):
+                self.assertTrue(fix_effects_pack.dropped(p))
+
+    def test_lowercase_n_map_is_kept(self):
+        self.assertFalse(fix_effects_pack.dropped(
+            "assets/minecraft/optifine/ctm/z_relieve3/0big_n.png"))
+
+    def test_build_drops_the_six_entries(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        entries = [("pack.mcmeta", MCMETA)] + [(p, b"x") for p in self.PATHS] + [
+            ("assets/minecraft/textures/block/stone.png", b"stone"),
+        ]
+        src, dst = d / "in.zip", d / "out.zip"
+        write_zip(src, entries)
+        output = quiet_build(src, dst)
+        with zipfile.ZipFile(dst) as zf:
+            for p in self.PATHS:
+                self.assertNotIn(p, zf.namelist())
+            self.assertIn("assets/minecraft/textures/block/stone.png", zf.namelist())
+        for p in self.PATHS:
+            self.assertIn(f"dropped: {p}", output)
+
+    def test_patched_fixture_has_no_validator_entry_name_error(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        entries = [("pack.mcmeta", MCMETA)] + [(p, b"x") for p in self.PATHS]
+        src, dst = d / "in.zip", d / "out.zip"
+        subdir = d / "packdir"
+        subdir.mkdir()
+        write_zip(src, entries)
+        quiet_build(src, dst)
+        # place patched zip in a dir and run validator
+        import shutil
+        shutil.copy(dst, subdir / "Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "validate_packs.py"), str(subdir)],
+            capture_output=True, text=True)
+        self.assertNotIn("invalid zip entry name", result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

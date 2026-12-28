@@ -24,7 +24,7 @@ superseded by this 26.4 build, whose factory-rebuild sample hashes are below.
 | SHA-1 (factory sample) | `2a7e638f06896ed74d1bfbabe90d673d8abde0da` |
 | SHA-256 (factory sample) | `d6c22533131edb071e64c348190990b2b324a5ba7f843509d087b1983fd6ecaa` |
 | Size (factory sample) | 53,198,948 bytes (50.73 MiB) |
-| Entries | 2,514 files (same set as the original; 0 dropped) |
+| Entries | 2,508 files (2,514 in the source; 6 dropped dead entries) |
 
 **The SHA-1, SHA-256 and size above are a factory-measured sample from the
 factory's own rebuild of this asset, valid only for those exact bytes.** zlib
@@ -42,7 +42,7 @@ SHA-1 `a2f52278afc6737776ca87e1af73c8c08aff7842`, SHA-256
 53,387,348 bytes, 2,514 files. The EFFECTS zip is a release asset only and
 is never committed to this tree (`*_EFFECTS.zip` is gitignored).
 
-## What changed (only `pack.mcmeta`)
+## What changed (`pack.mcmeta` + 6 dropped dead entries)
 
 Original:
 
@@ -86,8 +86,9 @@ Every other entry is byte-identical to the original (verified per-entry).
 `scripts/fix_effects_pack.py` does the rewrite deterministically within one
 Python/zlib build (sorted entries, fixed 1980 timestamp, `ZIP_DEFLATED` level 9
 — `build_pack.py` conventions; compressed bytes may still differ across Python
-builds) and drops only the known converter junk `build_pack.py` drops;
-the current EFFECTS asset contains none of it (0 drops).
+builds) and also drops six dead uppercase `*_NRM.png` entries whose names a
+Java resource location can never address (issue #262): the known converter
+junk `build_pack.py` drops is absent from this asset (0 drops of that kind).
 
 ## Why these format values
 
@@ -124,18 +125,14 @@ own cadence. Nothing on existing tags was deleted or replaced.
   (fixture zips; the post-fix self-check is derived from `MAX_FORMAT`, and a
   new test pins `MAX_FORMAT` to `validate_packs.KNOWN_MAX_MAJOR/MINOR`).
 - Rebuilt from the real source asset (`textures`/`v2.0.1`, SHA-256 verified
-  above) in a temp dir, not this tree: 2,514 → 2,514 entries, same file set,
-  **only `pack.mcmeta` differs**, output entries sorted. Re-running with the
-  same Python/zlib build reproduced the same bytes (factory sample SHA-1
-  `2a7e638f…`); a different Python/zlib build may compress differently, so
-  re-measure the bytes you actually upload with `scripts/release_manifest.py`.
-- `python scripts/validate_packs.py <dir with the patched zip>`: **6 errors,
-  0 warnings**. All six are pre-existing uppercase entry names
-  (`assets/minecraft/optifine/ctm/z_relieve2/circulo2_NRM.png` and
-  `z_relieve3/{0,1,2,3,4}big_NRM.png`) that are identical in the source
-  asset and untouched by the patcher. No error comes from the patched
-  metadata. (This replaces the earlier notes' 0-error claim, which the
-  current validator no longer supports.)
+  above) in a temp dir, not this tree: 2,514 → 2,508 entries (6 dead uppercase
+  `*_NRM.png` entries dropped), **only `pack.mcmeta` and the 6 dropped entries
+  differ**, output entries sorted. Re-running with the same Python/zlib build
+  reproduced the same bytes (factory sample SHA-1 `2a7e638f…`); a different
+  Python/zlib build may compress differently, so re-measure the bytes you
+  actually upload with `scripts/release_manifest.py`.
+- `python scripts/validate_packs.py <dir with the patched zip>`: **0 errors,
+  0 warnings**.
 - `python scripts/validate_packs.py .` on this repo's `resourcepack.zip`:
   1 zip, 0 errors, 0 warnings.
 

@@ -72,10 +72,13 @@ def dropped(name: str) -> bool:
     return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
 
 
+_default_dropped = dropped
+
+
 ERRORS = (OSError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error)
 
 
-def read_entries(src: str, *, refuse_duplicates: bool = False):
+def read_entries(src: str, *, refuse_duplicates: bool = False, dropped=None):
     """(sorted kept (name, bytes) entries, sorted dropped names) from src.
 
     Directory entries are ignored. Refuses a zip with no pack.mcmeta at the
@@ -91,15 +94,16 @@ def read_entries(src: str, *, refuse_duplicates: bool = False):
                 (i for i in zin.infolist() if not i.filename.endswith("/")),
                 key=lambda i: i.filename,
             )
-            names = [i.filename for i in infos if not dropped(i.filename)]
-            drops = sorted({i.filename for i in infos if dropped(i.filename)})
+            _dropped = dropped if dropped is not None else _default_dropped
+            names = [i.filename for i in infos if not _dropped(i.filename)]
+            drops = sorted({i.filename for i in infos if _dropped(i.filename)})
             if "pack.mcmeta" not in names:
                 raise SystemExit(f"{src}: no pack.mcmeta at the zip root")
             if refuse_duplicates and len(names) != len(set(names)):
                 raise SystemExit(f"{src}: duplicate zip entries")
             entries = []
             for info in infos:
-                if dropped(info.filename):
+                if _dropped(info.filename):
                     continue
                 try:
                     entries.append((info.filename, zin.read(info)))
@@ -128,12 +132,12 @@ def write_zip(dst: str, entries) -> None:
         raise SystemExit(f"{dst}: {exc}") from None
 
 
-def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False):
+def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False, dropped=None):
     """Rewrite src into dst, applying transform(pack.mcmeta bytes).
 
     Returns (kept names, dropped names) so a caller can report them.
     """
-    entries, drops = read_entries(src, refuse_duplicates=refuse_duplicates)
+    entries, drops = read_entries(src, refuse_duplicates=refuse_duplicates, dropped=dropped)
     entries = [
         (name, transform(payload) if name == "pack.mcmeta" else payload)
         for name, payload in entries

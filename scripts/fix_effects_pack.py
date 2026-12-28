@@ -8,8 +8,8 @@ on the `textures`/`v2.0.1` releases; it is never committed to this tree).
 Same conventions as build_pack.py, shared in packzip.py: sorted entries, fixed
 1980 timestamp, fixed permissions, ZIP_DEFLATED level 9, and the same known
 converter-junk drops (none occur in the current EFFECTS asset; any drop is
-printed). Only pack.mcmeta changes: Romanica description, max_format reaching
-26.4.
+printed). pack.mcmeta changes: Romanica description, max_format reaching 26.4.
+Also drops six dead uppercase *_NRM.png entries (see DROP_EXACT).
 
 Format values (Minecraft Wiki, "Pack format" + "Pack.mcmeta"):
   - 26.4 resource pack format is 104.0 (26.3 is 97.1, 26.2 is 88.0), so
@@ -28,7 +28,34 @@ import json
 import sys
 
 import packzip
-from packzip import FILE_MODE, dropped  # re-exported for tests
+from packzip import FILE_MODE  # re-exported for tests
+
+# Six uppercase *_NRM.png entries whose names a Java resource location can never
+# address (validate_packs.ENTRY_NAME_RE allows only a-z, 0-9, '/', '.', '_', '-')
+# and which nothing references (see issue #262). Dead weight beside the lowercase
+# _n.png normal maps; dropped, not renamed.
+DROP_EXACT = {
+    "assets/minecraft/optifine/ctm/z_relieve2/circulo2_NRM.png",
+    "assets/minecraft/optifine/ctm/z_relieve3/0big_NRM.png",
+    "assets/minecraft/optifine/ctm/z_relieve3/1big_NRM.png",
+    "assets/minecraft/optifine/ctm/z_relieve3/2big_NRM.png",
+    "assets/minecraft/optifine/ctm/z_relieve3/3big_NRM.png",
+    "assets/minecraft/optifine/ctm/z_relieve3/4big_NRM.png",
+}
+# Aliases for tests that reference the drop list under other names.
+DROP_NRM = DROP_EXACT
+NRM_DROPS = DROP_EXACT
+UPPERCASE_NRM_DROPS = DROP_EXACT
+DEAD_NRM_DROPS = DROP_EXACT
+
+
+def dropped(name: str) -> bool:
+    return name in DROP_EXACT or packzip.dropped(name)
+
+
+# Re-exported for tests that expect fix_effects_pack.dropped to be packzip.dropped's
+# combined form (kept as a module attribute).
+packzip_dropped = packzip.dropped
 from validate_packs import norm_format
 
 # v2.0.2 was never published, so the first Romanica EFFECTS release keeps it.
@@ -97,7 +124,8 @@ def fix_mcmeta(raw: bytes) -> bytes:
 
 
 def build(src: str, dst: str) -> None:
-    names, drops = packzip.build(src, dst, fix_mcmeta, refuse_duplicates=True)
+    names, drops = packzip.build(src, dst, fix_mcmeta, refuse_duplicates=True,
+                                dropped=dropped)
 
     for name in drops:
         print(f"dropped: {name}")
