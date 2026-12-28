@@ -145,6 +145,27 @@ class PackzipTest(unittest.TestCase):
             packzip.read_entries(str(src))
         self.assertTrue(str(caught2.exception).startswith(str(src)))
 
+    def test_missing_output_directory_is_a_system_exit(self):
+        # Issue #260: an unwritable destination must be the same one-line
+        # SystemExit naming the output path, not a raw FileNotFoundError.
+        src = self.dir / "in.zip"
+        write_zip(src, [("pack.mcmeta", MCMETA), ("a.txt", b"payload")])
+        dst = self.dir / "no" / "such" / "dir" / "out.zip"
+        with self.assertRaises(SystemExit) as caught:
+            packzip.build(str(src), str(dst), lambda raw: raw)
+        self.assertTrue(str(caught.exception).startswith(str(dst)))
+        self.assertFalse(dst.exists())
+
+    def test_output_path_that_is_an_existing_directory_is_a_system_exit(self):
+        src = self.dir / "in.zip"
+        write_zip(src, [("pack.mcmeta", MCMETA), ("a.txt", b"payload")])
+        dst = self.dir / "existing-dir"
+        dst.mkdir()
+        with self.assertRaises(SystemExit) as caught:
+            packzip.build(str(src), str(dst), lambda raw: raw)
+        self.assertTrue(str(caught.exception).startswith(str(dst)))
+        self.assertEqual(list(dst.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

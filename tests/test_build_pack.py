@@ -152,6 +152,26 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_unwritable_output_is_a_clean_cli_error(self):
+        # Issue #260: missing output directory must be one clean line naming
+        # the output path, not a traceback, and must leave nothing at dst.
+        src = self.dir / "in.zip"
+        write_zip(src, [("pack.mcmeta", MCMETA), ("a.txt", b"payload")])
+        dst = self.dir / "missing" / "out.zip"
+        with self.assertRaises(SystemExit) as caught:
+            build_pack.build(str(src), str(dst))
+        self.assertTrue(str(caught.exception).startswith(str(dst)))
+        self.assertFalse(dst.exists())
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "build_pack.py"),
+             str(src), str(dst)],
+            capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1, result.stderr)
+        self.assertIn(str(dst), result.stderr)
+        self.assertFalse(dst.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
