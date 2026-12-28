@@ -2949,6 +2949,11 @@ def print_size_budget(path: str, entries, pngs, animated) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        # The usage text lives only in the module docstring above: print it
+        # verbatim to stdout and exit 0, before any scan starts (issue #238).
+        print(__doc__.strip())
+        return 0
     # Pack-controlled strings (zip entry names, sounds.json references)
     # reach every report print raw; under a stdout encoding that cannot
     # represent them (cp1252, or strict UTF-8 for lone surrogates) a plain

@@ -18,6 +18,13 @@ cd "$(dirname "$0")/.." || exit 1
 with_tests="${CHECK_TESTS:-0}"
 for arg in "$@"; do
   case "$arg" in
+    -h|--help)
+      # The usage text lives only in the header comment above: print the
+      # header verbatim to stdout and exit 0 (issue #238). Bad arguments
+      # keep the one-line usage on stderr, exit 2, below.
+      tr -d '\r' < "$0" | sed -n '2,/^set -uo/p' | sed -e '$d' -e 's/^# \?//'
+      exit 0
+      ;;
     --with-tests) with_tests=1 ;;
     *)
       echo "usage: scripts/local-check.sh [--with-tests]" >&2

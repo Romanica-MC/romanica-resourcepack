@@ -137,6 +137,12 @@ def build(src: str, dst: str) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        # The usage text lives only in the module docstring above: print it
+        # verbatim to stdout and exit 0 (issue #238). Bad arguments keep the
+        # docstring-on-stderr, non-zero behaviour below.
+        print(__doc__.strip())
+        raise SystemExit(0)
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     build(sys.argv[1], sys.argv[2])
