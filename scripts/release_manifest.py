@@ -52,6 +52,23 @@ DESCRIPTION_RE = re.compile(
 EDITION_BY_BRAND = {"texture": "BASE", "effects": "EFFECTS"}
 
 
+def _unreadable(path, exc):
+    """A one-line reason a zip cannot be read, in the tool's own words.
+
+    A raw OSError string (for example "[WinError 2] ...") never names the
+    tool's intent and reads like a traceback fragment (issue #238), so
+    the common open failures get plain words; anything rarer keeps the
+    full exception text.
+    """
+    if isinstance(exc, FileNotFoundError):
+        return f"{path}: no such file"
+    if isinstance(exc, IsADirectoryError):
+        return f"{path}: it is a directory, not a zip"
+    if isinstance(exc, PermissionError):
+        return f"{path}: permission denied"
+    return f"{path}: {exc}"
+
+
 def file_entries(path):
     """[(name, bytes)] for every file entry, in zip order, duplicates kept."""
     try:
@@ -59,7 +76,7 @@ def file_entries(path):
             return [(info.filename, zf.read(info))
                     for info in zf.infolist() if not info.is_dir()]
     except ERRORS as exc:
-        raise SystemExit(f"{path}: {exc}") from None
+        raise SystemExit(_unreadable(path, exc)) from None
 
 
 def _hash_file(path):
@@ -158,7 +175,7 @@ def manifest(path):
                         mcmeta_error = str(exc)
         sha1, sha256 = _hash_file(path)
     except ERRORS as exc:
-        raise SystemExit(f"{path}: {exc}") from None
+        raise SystemExit(_unreadable(path, exc)) from None
     print(f"file: {name}")
     print(f"entries: {len(infos)}")
     print(f"zip bytes: {size}")
@@ -205,6 +222,12 @@ def main(argv):
             stream.reconfigure(errors="backslashreplace")
         except (AttributeError, ValueError, OSError):
             pass
+    if argv in (["-h"], ["--help"]):
+        # The usage text lives only in the module docstring above: print it
+        # verbatim to stdout and exit 0 (issue #238). Bad arguments keep the
+        # docstring-on-stderr, non-zero behaviour below.
+        print(__doc__.strip())
+        return 0
     if argv[:1] == ["--verify"]:
         if len(argv) != 3:
             raise SystemExit(__doc__)

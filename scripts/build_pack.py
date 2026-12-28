@@ -76,6 +76,12 @@ def build(src: str, dst: str, *, list_dropped: bool = False) -> None:
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
+    if argv in (["-h"], ["--help"]):
+        # The usage text lives only in the module docstring above: print it
+        # verbatim to stdout and exit 0 (issue #238). Bad arguments keep the
+        # docstring-on-stderr, non-zero behaviour below.
+        print(__doc__.strip())
+        raise SystemExit(0)
     list_dropped = False
     if "--list-dropped" in argv:
         argv = [a for a in argv if a != "--list-dropped"]
