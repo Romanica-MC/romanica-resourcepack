@@ -153,10 +153,10 @@ high-detail mod set:
 ```sh
 gh release download textures --repo Romanica-MC/romanica-resourcepack \
   --pattern "MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip" --dir /tmp/effects
-python3 scripts/fix_effects_pack.py \
+python scripts/fix_effects_pack.py \
   /tmp/effects/MINARECRAFTORVM_v2.0.1_26.2_EFFECTS.zip \
   Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip
-python3 scripts/validate_packs.py <dir-containing-the-patched-zip>
+python scripts/validate_packs.py <dir-containing-the-patched-zip>
 gh release create effects-v2.0.2 Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip \
   --repo Romanica-MC/romanica-resourcepack \
   --title "Romanica EFFECTS v2.0.2 (26.4)" \
