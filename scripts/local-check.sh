@@ -33,7 +33,17 @@ for arg in "$@"; do
   esac
 done
 
-scratch_dir="$(mktemp -d)" || {
+if command -v python3 >/dev/null 2>&1; then
+  PYTHON=python3
+else
+  PYTHON=python
+fi
+# Create the scratch dir under a native-visible temp dir so the path handed
+# to the native Python child is never a POSIX-only /tmp path (which fails
+# when MSYS argument conversion is disabled).  Python reports the OS-native
+# temp dir; cygpath (when present) normalises any stray POSIX path.
+native_tmp="$($PYTHON -c 'import tempfile; print(tempfile.gettempdir().replace(chr(92), "/"))')"
+scratch_dir="$(mktemp -d -p "$native_tmp" 2>/dev/null)" || scratch_dir="$(mktemp -d)" || {
   echo "LOCAL CHECK: cannot create a scratch directory" >&2
   exit 1
 }
@@ -51,15 +61,15 @@ compare_log="$scratch_dir/compare.log"
 
 status=0
 
-if ! (command -v python3 >/dev/null 2>&1 && python scripts/validate_packs.py .        || python scripts/validate_packs.py .); then
+if ! "$PYTHON" scripts/validate_packs.py .; then
   echo "LOCAL CHECK: VALIDATION FAILED" >&2
   status=1
 fi
 
-if ! (command -v python3 >/dev/null 2>&1 && python scripts/build_pack.py resourcepack.zip "$scratch"        || python scripts/build_pack.py resourcepack.zip "$scratch"); then
+if ! "$PYTHON" scripts/build_pack.py resourcepack.zip "$scratch"; then
   echo "LOCAL CHECK: REBUILD FAILED" >&2
   status=1
-elif (command -v python3 >/dev/null 2>&1 && python scripts/release_manifest.py --verify resourcepack.zip "$scratch" \        || python scripts/release_manifest.py --verify resourcepack.zip "$scratch") \
+elif "$PYTHON" scripts/release_manifest.py --verify resourcepack.zip "$scratch" \
     | tee "$compare_log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
   entries="$(sed -n 's/^entries: \([0-9][0-9]*\)$/\1/p' "$compare_log" | tail -n 1)"
   differences="$(sed -n 's/^differences: \([0-9][0-9]*\)$/\1/p' "$compare_log" | tail -n 1)"
@@ -78,7 +88,7 @@ fi
 
 test_status=0
 if [ "$with_tests" = 1 ]; then
-  python3 -m unittest discover -s tests || test_status=$?
+  "$PYTHON" -m unittest discover -s tests || test_status=$?
 fi
 if [ "$test_status" -ne 0 ]; then
   echo "LOCAL CHECK: UNIT TESTS FAILED" >&2
@@ -90,7 +100,7 @@ fi
 # after every check passed - a failed run's output stays exactly as it was -
 # and last, so the run ends with the manifest of the bytes it verified.
 echo "LOCAL CHECK: ALL GREEN"
-python scripts/release_manifest.py resourcepack.zip || {
+"$PYTHON" scripts/release_manifest.py resourcepack.zip || {
   echo "LOCAL CHECK: MANIFEST FAILED" >&2
   exit 1
 }
