@@ -8,12 +8,13 @@ identity is always taken from `python scripts/release_manifest.py resourcepack.z
 never from a value written here.
 
 Override-vs-pack-only split (925 files override vanilla 26.4 paths; 592 files are
-pack-only) is **quoted** from `docs/resourcepack-26.4-prep.md` and is **not**
-recomputed here — it requires the vanilla 26.4 client jar.
+pack-only) is **quoted** from `docs/resourcepack-26.4-prep.md` (computed at the
+1,519-entry snapshot) and is **not** recomputed here — it requires the vanilla
+26.4 client jar.
 
 ## Snapshot identity (regenerate; not permanent)
 
-Captured at commit `29c7da4` (2026-12-22). Run to refresh:
+Captured at commit `b127952` (2026-12-29). Run to refresh:
 
 ```sh
 python scripts/release_manifest.py resourcepack.zip
@@ -21,11 +22,11 @@ python scripts/release_manifest.py resourcepack.zip
 
 ```
 file: resourcepack.zip
-entries: 1519
-zip bytes: 45970081
-unpacked bytes: 53328413
-sha1: c638fcf6217ec1202590dd120c6048ad61880b00
-sha256: 73541a94f854daa33b65db45d26be31de3cddd808bc8a21d85e15fce58d02b46
+entries: 1523
+zip bytes: 45985999
+unpacked bytes: 53343462
+sha1: 2af8ca9d441df570b20a5305d1cd84cd53be852a
+sha256: 8214aacbd8da01d42cc20ff0d2ec2f553b43c2de25439011e0ddbb78ceb3f6ca
 ```
 
 ## Entry counts by top-level area
@@ -34,7 +35,7 @@ sha256: 73541a94f854daa33b65db45d26be31de3cddd808bc8a21d85e15fce58d02b46
 
 | Area | Entries |
 |---|---:|
-| `textures/` (total) | 1438 |
+| `textures/` (total) | 1442 |
 | `items/` | 45 |
 | `sounds/` | 19 |
 | `models/` | 4 |
@@ -43,13 +44,13 @@ sha256: 73541a94f854daa33b65db45d26be31de3cddd808bc8a21d85e15fce58d02b46
 | `atlases/` | 2 |
 | root `pack.mcmeta` | 1 |
 | root `pack.png` | 1 |
-| **Total** | **1519** |
+| **Total** | **1523** |
 
 `assets/minecraft/textures/<subdir>` breakdown:
 
 | Subdir | Entries |
 |---|---:|
-| `block` | 838 |
+| `block` | 842 |
 | `item` | 253 |
 | `entity` | 146 |
 | `gui` | 123 |
@@ -61,9 +62,9 @@ sha256: 73541a94f854daa33b65db45d26be31de3cddd808bc8a21d85e15fce58d02b46
 | `colormap` | 2 |
 | `map` | 2 |
 | `models` | 1 |
-| **Total** | **1438** |
+| **Total** | **1442** |
 
-`.mcmeta` companions: 355 `*.png.mcmeta` files plus the root `pack.mcmeta` = 356
+`.mcmeta` companions: 357 `*.png.mcmeta` files plus the root `pack.mcmeta` = 358
 `.mcmeta` entries total. `models/` above holds JSON model definitions (4
 `block/*.json`); the single `textures/models/armor/horse_armor_netherite.png`
 is counted under `textures/models`.
@@ -72,11 +73,11 @@ is counted under `textures/models`.
 
 | Extension | Entries |
 |---|---:|
-| `png` | 1084 |
-| `mcmeta` | 356 |
+| `png` | 1086 |
+| `mcmeta` | 358 |
 | `json` | 60 |
 | `ogg` | 19 |
-| **Total** | **1519** |
+| **Total** | **1523** |
 
 ## 20 largest entries (by unpacked size)
 
@@ -105,13 +106,13 @@ is counted under `textures/models`.
 
 ## Duplicate-content PNG groups
 
-40 groups of 2+ PNG entries with byte-identical content, covering 163 entries
-(40 originals + 123 extra copies):
+42 groups of 2+ PNG entries with byte-identical content, covering 167 entries
+(42 originals + 125 extra copies):
 
-- Redundant beyond one copy per group: **1,042,882 compressed bytes**
+- Redundant beyond one copy per group: **1,058,024 compressed bytes**
   (matches `python scripts/validate_packs.py .`:
-  `duplicate PNGs: 40 groups, 123 extra files, 1,042,882 compressed bytes wasted beyond one copy per group`).
-- All copies in those groups: 1,469,211 compressed bytes / 1,521,822 unpacked bytes.
+  `duplicate PNGs: 42 groups, 125 extra files, 1,058,024 compressed bytes wasted beyond one copy per group`).
+- All copies in those groups: 1,499,495 compressed bytes / 1,552,086 unpacked bytes.
 
 These duplicates are retained intentionally (each path is a distinct resource the
 client loads by name); see `docs/asset-diet-audit.md`.
