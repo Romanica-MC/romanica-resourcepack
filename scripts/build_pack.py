@@ -40,6 +40,23 @@ MAX_FORMAT = [104, 0]  # 26.4
 PACK_FORMAT = MIN_FORMAT[0]
 SUPPORTED_FORMATS = [MIN_FORMAT[0], MAX_FORMAT[0]]
 
+# Equipment layer definitions name these bare textures, but the custom art
+# ships under the 1.21.2+ entity/equipment paths. The client resolves the
+# bare names independently, so without these exact copies the definitions
+# silently render vanilla armour instead of Romanica's (issue #289). Copy
+# the PNG bytes only: .png.mcmeta metadata is not needed for armour layers.
+EQUIPMENT_TEXTURE_ALIASES = {
+    f"assets/minecraft/textures/entity/equipment/{layer}/{name}.png": [
+        f"assets/minecraft/textures/{name}.png"]
+    for layer in ("humanoid", "humanoid_leggings")
+    for name in ("chainmail", "diamond", "gold", "iron", "leather",
+                 "netherite")
+}
+# leather.overlay is the one extra name in equipment/leather.json.
+EQUIPMENT_TEXTURE_ALIASES[
+    "assets/minecraft/textures/entity/equipment/humanoid/leather_overlay.png"
+] = ["assets/minecraft/textures/leather_overlay.png"]
+
 
 def set_description(raw: bytes) -> bytes:
     # Edit the fields in place rather than re-serialising, so the rest of the file keeps
@@ -67,7 +84,9 @@ def set_description(raw: bytes) -> bytes:
 
 
 def build(src: str, dst: str, *, list_dropped: bool = False) -> None:
-    _, drops = packzip.build(src, dst, set_description, refuse_duplicates=True)
+    _, drops = packzip.build(
+        src, dst, set_description, refuse_duplicates=True,
+        aliases=EQUIPMENT_TEXTURE_ALIASES)
     if list_dropped:
         for name in drops:
             print(name)
