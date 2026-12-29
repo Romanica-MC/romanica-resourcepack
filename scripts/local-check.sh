@@ -37,6 +37,12 @@ scratch_dir="$(mktemp -d)" || {
   echo "LOCAL CHECK: cannot create a scratch directory" >&2
   exit 1
 }
+# Resolve to a native-visible path when running under MSYS (Git Bash with
+# MSYS_NO_PATHCONV=1).  cygpath -m converts a POSIX path to a Windows
+# drive-letter path that native Python can open.
+if command -v cygpath >/dev/null 2>&1; then
+  scratch_dir="$(cygpath -m "$scratch_dir")"
+fi
 trap 'rm -rf -- "$scratch_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -45,15 +51,15 @@ compare_log="$scratch_dir/compare.log"
 
 status=0
 
-if ! python scripts/validate_packs.py .; then
+if ! (command -v python3 >/dev/null 2>&1 && python scripts/validate_packs.py .        || python scripts/validate_packs.py .); then
   echo "LOCAL CHECK: VALIDATION FAILED" >&2
   status=1
 fi
 
-if ! python scripts/build_pack.py resourcepack.zip "$scratch"; then
+if ! (command -v python3 >/dev/null 2>&1 && python scripts/build_pack.py resourcepack.zip "$scratch"        || python scripts/build_pack.py resourcepack.zip "$scratch"); then
   echo "LOCAL CHECK: REBUILD FAILED" >&2
   status=1
-elif python scripts/release_manifest.py --verify resourcepack.zip "$scratch" \
+elif (command -v python3 >/dev/null 2>&1 && python scripts/release_manifest.py --verify resourcepack.zip "$scratch" \        || python scripts/release_manifest.py --verify resourcepack.zip "$scratch") \
     | tee "$compare_log"; [ "${PIPESTATUS[0]}" -eq 0 ]; then
   entries="$(sed -n 's/^entries: \([0-9][0-9]*\)$/\1/p' "$compare_log" | tail -n 1)"
   differences="$(sed -n 's/^differences: \([0-9][0-9]*\)$/\1/p' "$compare_log" | tail -n 1)"
@@ -72,7 +78,7 @@ fi
 
 test_status=0
 if [ "$with_tests" = 1 ]; then
-  python -m unittest discover -s tests || test_status=$?
+  python3 -m unittest discover -s tests || test_status=$?
 fi
 if [ "$test_status" -ne 0 ]; then
   echo "LOCAL CHECK: UNIT TESTS FAILED" >&2
