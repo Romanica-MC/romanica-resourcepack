@@ -132,8 +132,14 @@ def write_zip(dst: str, entries) -> None:
         raise SystemExit(f"{dst}: {exc}") from None
 
 
-def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False, dropped=None):
+def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False,
+          dropped=None, aliases=None):
     """Rewrite src into dst, applying transform(pack.mcmeta bytes).
+
+    `aliases` maps source texture path -> list of additional paths to write
+    with the same bytes. An alias is only written when the source exists and
+    the alias path is not already in the pack, so rebuilding an already
+    aliased pack is content-stable (issue #289).
 
     Returns (kept names, dropped names) so a caller can report them.
     """
@@ -142,5 +148,18 @@ def build(src: str, dst: str, transform, *, refuse_duplicates: bool = False, dro
         (name, transform(payload) if name == "pack.mcmeta" else payload)
         for name, payload in entries
     ]
+    if aliases:
+        by_name = dict(entries)
+        extra = {}
+        for source, targets in aliases.items():
+            if source not in by_name:
+                continue
+            for target in targets:
+                # Many sources can alias one target (both armour layers use
+                # the same bare name); write it once, not once per source.
+                if target not in by_name:
+                    extra.setdefault(target, by_name[source])
+        entries.extend(extra.items())
+        entries.sort(key=lambda item: item[0])
     write_zip(dst, entries)
     return [name for name, _ in entries], drops
