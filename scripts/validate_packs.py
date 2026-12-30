@@ -1661,11 +1661,29 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
             f"array, or object (text component), got {pack['description']!r}")
 
     norms = {}
-    for field, is_max in (("min_format", False), ("max_format", True)):
-        if field not in pack:
-            errors.append(f"{where}: pack.mcmeta: pack.{field} is required")
-        else:
-            norms[field] = _norm_format(where, field, pack[field], is_max)
+    has_min = "min_format" in pack
+    has_max = "max_format" in pack
+    # Legacy-style packs (pre-1.21.9) use only pack_format/supported_formats.
+    # min_format/max_format are required only for the 1.21.9+ format system.
+    legacy_style = (not has_min and not has_max and "pack_format" in pack)
+    if not legacy_style:
+        for field, is_max in (("min_format", False), ("max_format", True)):
+            if field not in pack:
+                errors.append(f"{where}: pack.mcmeta: pack.{field} is required")
+            else:
+                norms[field] = _norm_format(where, field, pack[field], is_max)
+    else:
+        # Synthesize lo/hi from pack_format for downstream checks.
+        pf = pack.get("pack_format")
+        if _is_int(pf) and pf >= 1:
+            norms["min_format"] = (pf, 0, False)
+            # Use supported_formats max if present, else pack_format.
+            sf = pack.get("supported_formats")
+            sf_norm = _norm_supported(where, sf) if sf is not None else None
+            if sf_norm:
+                norms["max_format"] = (sf_norm[1], ANY_MINOR, False)
+            else:
+                norms["max_format"] = (pf, 0, False)
     lo = norms.get("min_format")
     hi = norms.get("max_format")
 
@@ -1706,7 +1724,7 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
                 f"{where}: pack.mcmeta: pack.supported_formats {pack['supported_formats']!r} "
                 f"is inconsistent with pack.min_format/pack.max_format majors "
                 f"({lo[0]}, {hi[0]}); supported_formats must match the min/max majors")
-    elif supports_old:
+    elif supports_old and not legacy_style:
         errors.append(
             f"{where}: pack.mcmeta: pack.supported_formats is required when min_format "
             f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
@@ -1725,7 +1743,7 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
                 errors.append(
                     f"{where}: pack.mcmeta: pack.pack_format {pf} is not contained in "
                     f"pack.supported_formats {pack['supported_formats']!r}")
-    elif supports_old:
+    elif supports_old and not legacy_style:
         errors.append(
             f"{where}: pack.mcmeta: pack.pack_format is required when min_format "
             f"major < {OLD_FORMAT_MAX_MAJOR} (pack supports old resource pack formats)")
@@ -1745,8 +1763,9 @@ def check_pack_mcmeta(where: str, data: bytes, entries=()) -> None:
                     floor is None or minimum > floor):
                 floor, why = minimum, reason
         if floor is not None and lo[0] < floor:
+            declared = pack.get('min_format', pack.get('pack_format'))
             warnings.append(
-                f"{where}: pack.mcmeta: pack.min_format {pack['min_format']!r} is below the "
+                f"{where}: pack.mcmeta: declared min format {declared!r} is below the "
                 f"pack's feature floor {floor} ({why})")
 
 
@@ -3159,11 +3178,17 @@ def check_zip(path: str):
             # separators folded to "/" on Windows, which would hide a backslash entry.
             raw_name = getattr(info, "orig_filename", info.filename)
             if ENTRY_NAME_RE.fullmatch(raw_name) is None:
-                errors.append(
-                    f"{path}: {raw_name}: invalid zip entry name "
-                    "(only a-z, 0-9, '/', '.', '_', '-' allowed)"
-                )
-                continue
+                # Legacy .lang files (1.8-1.12) legitimately use mixed-case
+                # names like en_US.lang; modern packs use lowercase .json.
+                is_legacy_lang = (raw_name.lower().endswith('.lang')
+                                  and re.fullmatch(r"[a-zA-Z0-9_.\-/]+", raw_name) is not None)
+                if not is_legacy_lang:
+                    errors.append(
+                        f"{path}: {raw_name}: invalid zip entry name "
+                        "(only a-z, 0-9, '/', '.', '_', '-' allowed; "
+                        "mixed case is accepted only for legacy .lang files)"
+                    )
+                    continue
             # Charset alone lets through names no constructed lookup can match:
             # a leading slash, an empty (//) segment, or a '.'/'..' segment (#48).
             segments = raw_name.split("/")
