@@ -121,9 +121,11 @@ class PngIdatConsecutiveTest(unittest.TestCase):
     # --- issue #64 planted fixture: chunk between IDAT halves ---
 
     def test_gama_between_idat_chunks_fails(self):
+        # gAMA must precede IDAT (issue #83), so the walker reports the
+        # ordering violation before the non-consecutive-IDAT one.
         self.assertPngFails(
             make_png(between=[GAMA]),
-            "gAMA between split IDAT halves", "IDAT", "consecutive")
+            "gAMA between split IDAT halves", "IDAT", "must precede IDAT")
 
     def test_unknown_ancillary_between_idat_chunks_fails(self):
         self.assertPngFails(
