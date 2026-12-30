@@ -89,9 +89,9 @@ The blocks atlas is unchanged in source count and unchanged in estimate
 (2048×2048): it keeps `entity/chest/*` singles so chest block models resolve
 in the blocks atlas (the fix for the Better Block Entities rejection), the
 26.4 book path `entity/enchantment/enchanting_table_book` (its old path was
-moved by #266), `entity/conduit/`, `entity/bell/bell_body` (vanilla-provided,
-not shipped by the pack — same accepted pattern as issue #20) and the
-colormap directory.
+moved by #266), `entity/conduit/` and the colormap directory. (The stale
+`entity/bell/bell_body` single source was removed in issue #288: no bell body
+texture ships and no 26.4 bell model samples it.)
 
 A 26.4 client must confirm the exact after numbers; the acceptance
 criterion "reported" is met by the estimates plus the observed-before
