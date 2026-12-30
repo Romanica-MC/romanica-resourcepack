@@ -482,7 +482,8 @@ def _png_structure_error(data: bytes):
 
     Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
     1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
-    9 bytes with unit specifier 0 or 1, tIME is 7 bytes with month
+    9 bytes with unit specifier 0 or 1 (and non-zero pixel counts on
+    both axes when the unit specifier is 1, issue #116), tIME is 7 bytes with month
     1-12, day 1-31, hour 0-23, minute 0-59 and second 0-60 (issue
     #111; year and calendar validity out of scope), bKGD is
     2 bytes for color types 0 and 4 / 1 for color type 3 / 6 for
@@ -660,6 +661,13 @@ def _png_structure_error(data: bytes):
                 if length != 4:
                     return (f"invalid gAMA chunk length {length} "
                             f"(expected 4)")
+                # A zero gamma is meaningless (the PNG spec: "A gAMA
+                # chunk containing zero is meaningless but could appear
+                # by mistake") (issue #116).
+                gamma, = struct.unpack(">I", payload)
+                if gamma == 0:
+                    return ("invalid gAMA value 0 "
+                            "(a gamma of zero is meaningless)")
             elif ctype == b"sRGB":
                 if length != 1:
                     return (f"invalid sRGB chunk length {length} "
@@ -678,6 +686,17 @@ def _png_structure_error(data: bytes):
                 if payload[8] not in (0, 1):
                     return (f"invalid pHYs unit specifier {payload[8]} "
                             f"(expected 0 or 1)")
+                # With unit specifier 1 the two counts are pixels per
+                # metre, so a zero count on either axis is meaningless;
+                # the unit=0 aspect-ratio form is spec-silent and stays
+                # unchecked (issue #116).
+                if payload[8] == 1:
+                    x_count, y_count = struct.unpack_from(">II", payload)
+                    if x_count == 0 or y_count == 0:
+                        return (f"invalid pHYs count "
+                                f"({x_count}, {y_count}) pixels per metre "
+                                f"with unit specifier 1 (neither count "
+                                f"may be zero)")
             elif ctype == b"tIME":
                 if length != 7:
                     return (f"invalid tIME chunk length {length} "
