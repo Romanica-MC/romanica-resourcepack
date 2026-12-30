@@ -192,13 +192,17 @@ class OggBlocksizeTest(unittest.TestCase):
             "0x00 same page", "blocksize")
 
     def test_bad_blocksize_split_across_pages_fails(self):
+        # Post-#129 a spanning id packet is first an identification-
+        # length error (only >30-byte packets can span pages); the
+        # blocksize field check keeps single-page coverage above.
         long_id = vorbis_id_header(blocksize_byte=0xFF, extra=b"\x00" * 300)
         page1 = make_ogg_page(long_id[:255], header_type=BOS, seq=0, segments=[255])
         page2 = make_ogg_page(long_id[255:], header_type=CONTINUED, seq=1)
         page3 = make_ogg_page([VORBIS_COMMENT], header_type=0, seq=2)
         page4 = make_ogg_page([VORBIS_SETUP], header_type=0, seq=3)
         self.assertOggFails(page1 + page2 + page3 + page4,
-                            "0xFF split id packet", "blocksize")
+                            "0xFF split id packet",
+                            "identification header length")
 
 
 if __name__ == "__main__":

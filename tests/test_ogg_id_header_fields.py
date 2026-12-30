@@ -176,24 +176,29 @@ class OggIdHeaderFieldsTest(unittest.TestCase):
              VORBIS_COMMENT, VORBIS_SETUP, AUDIO]),
             "valid mono 8000 Hz")
 
-    def test_valid_id_packet_longer_than_30_bytes_passes(self):
-        # #70 deliberately keeps the >= 30-byte tolerance from #51.
-        self.assertOggPasses(make_ogg_from_packets(
+    def test_id_packet_longer_than_30_bytes_fails(self):
+        # Issue #129: the Vorbis I spec fixes the packet at exactly 30
+        # bytes; #70's former >= 30 tolerance is reversed.
+        self.assertOggFails(make_ogg_from_packets(
             [vorbis_id_header(extra=b"\x00" * 10),
              VORBIS_COMMENT, VORBIS_SETUP, AUDIO]),
-            "valid >30-byte id packet")
+            "40-byte id packet", "identification header length",
+            "expected exactly 30")
 
-    def test_valid_id_packet_split_across_pages_passes(self):
-        # A >255-byte valid id packet reassembled across a continuation
-        # boundary: fields are checked on the completed packet.
+    def test_id_packet_split_across_pages_fails(self):
+        # Post-#129 only a >30-byte packet can span pages (a spanning
+        # packet's first page ends on a 255 segment), so a split id
+        # packet is necessarily an identification-length error; the
+        # completed-packet field checks keep single-page coverage above.
         long_id = vorbis_id_header(extra=b"\x00" * 300)
         page1 = make_ogg_page(long_id[:255], header_type=BOS, seq=0,
                               segments=[255])
         page2 = make_ogg_page(long_id[255:], header_type=CONTINUED, seq=1)
         page3 = make_ogg_page([VORBIS_COMMENT], header_type=0, seq=2)
         page4 = make_ogg_page([VORBIS_SETUP], header_type=EOS, seq=3)
-        self.assertOggPasses(page1 + page2 + page3 + page4,
-                             "valid split id packet")
+        self.assertOggFails(page1 + page2 + page3 + page4,
+                            "split id packet", "identification header length",
+                            "expected exactly 30")
 
     def test_valid_framing_byte_with_lsb_set_passes(self):
         # The framing flag is one bit (LSB of byte 29); other bits are
@@ -242,8 +247,9 @@ class OggIdHeaderFieldsTest(unittest.TestCase):
             "version=1 same page", "version")
 
     def test_bad_channels_split_across_pages_fails(self):
-        # A >255-byte id packet reassembled across a continuation
-        # boundary: the field check sees the completed packet.
+        # Post-#129 a spanning id packet is first an identification-
+        # length error (only >30-byte packets can span pages); the
+        # channels field check keeps single-page coverage above.
         long_id = vorbis_id_header(channels=0, extra=b"\x00" * 300)
         page1 = make_ogg_page(long_id[:255], header_type=BOS, seq=0,
                               segments=[255])
@@ -251,7 +257,8 @@ class OggIdHeaderFieldsTest(unittest.TestCase):
         page3 = make_ogg_page([VORBIS_COMMENT], header_type=0, seq=2)
         page4 = make_ogg_page([VORBIS_SETUP], header_type=0, seq=3)
         self.assertOggFails(page1 + page2 + page3 + page4,
-                            "channels=0 split id packet", "channels")
+                            "channels=0 split id packet",
+                            "identification header length")
 
 
 if __name__ == "__main__":
