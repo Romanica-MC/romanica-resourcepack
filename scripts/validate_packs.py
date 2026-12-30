@@ -471,6 +471,15 @@ def _png_structure_error(data: bytes):
     precede IDAT; pHYs and sPLT may sit between PLTE and IDAT. tIME and
     the text chunks carry no ordering constraint and may follow IDAT.
 
+    Text chunk framing (issue #87): tEXt is a 1-79 byte keyword, a NUL
+    separator, then the text; zTXt is the same keyword framing followed
+    by a compression-method byte that must be 0 (zlib) and compressed
+    text; iTXt is a keyword, NUL, a compression-flag byte (0 or 1), a
+    compression-method byte (0), a NUL-terminated language tag, a
+    NUL-terminated translated keyword, then the text. Decompressing
+    zTXt/iTXt text and decoding the UTF-8/Latin-1 field bytes are out
+    of scope, as inflating iCCP profiles is for #114.
+
     Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
     1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
     9 bytes with unit specifier 0 or 1, tIME is 7 bytes with month
@@ -723,6 +732,70 @@ def _png_structure_error(data: bytes):
                     return ("invalid iCCP profile data is not a valid "
                             "zlib stream")
             seen_singletons.add(ctype)
+        elif ctype == b"tEXt":
+            # Text chunks (issue #87): framing only — decompressing
+            # zTXt/iTXt text is out of scope, as is byte-range checking
+            # of the keyword characters. tEXt is a 1-79 byte keyword,
+            # a NUL separator, then the text.
+            nul = payload.find(b"\x00")
+            if nul < 0:
+                return "invalid tEXt chunk (keyword is not NUL-separated from the text)"
+            if nul == 0:
+                return "invalid tEXt chunk (keyword must not be empty)"
+            if nul > 79:
+                return (f"invalid tEXt chunk (keyword is {nul} bytes, "
+                        f"expected at most 79)")
+        elif ctype == b"zTXt":
+            # zTXt is a 1-79 byte keyword, a NUL separator, one
+            # compression-method byte (0 = zlib only), then compressed
+            # text (inflation out of scope, like iCCP in #114).
+            nul = payload.find(b"\x00")
+            if nul < 0:
+                return "invalid zTXt chunk (keyword is not NUL-separated from the compressed text)"
+            if nul == 0:
+                return "invalid zTXt chunk (keyword must not be empty)"
+            if nul > 79:
+                return (f"invalid zTXt chunk (keyword is {nul} bytes, "
+                        f"expected at most 79)")
+            if nul + 1 >= length:
+                return ("invalid zTXt chunk (missing compression method "
+                        "byte after keyword)")
+            if payload[nul + 1] != 0:
+                return (f"invalid zTXt compression method {payload[nul + 1]} "
+                        f"(expected 0)")
+        elif ctype == b"iTXt":
+            # iTXt is a UTF-8 keyword, NUL, a compression-flag byte
+            # (0 or 1), a compression-method byte (0), a NUL-terminated
+            # language tag, a NUL-terminated translated keyword, then
+            # the UTF-8 text. UTF-8 decoding of the fields is out of
+            # scope here (framing only).
+            nul = payload.find(b"\x00")
+            if nul < 0:
+                return "invalid iTXt chunk (keyword is not NUL-separated from the text)"
+            if nul == 0:
+                return "invalid iTXt chunk (keyword must not be empty)"
+            if nul > 79:
+                return (f"invalid iTXt chunk (keyword is {nul} bytes, "
+                        f"expected at most 79)")
+            if nul + 2 >= length:
+                return ("invalid iTXt chunk (missing compression flag or "
+                        "method byte after keyword)")
+            flag, method = payload[nul + 1], payload[nul + 2]
+            if flag not in (0, 1):
+                return (f"invalid iTXt compression flag {flag} "
+                        f"(expected 0 or 1)")
+            if method != 0:
+                return (f"invalid iTXt compression method {method} "
+                        f"(expected 0)")
+            cursor = nul + 3
+            lang_end = payload.find(b"\x00", cursor)
+            if lang_end < 0:
+                return ("invalid iTXt chunk (language tag is not "
+                        "NUL-terminated)")
+            translated_end = payload.find(b"\x00", lang_end + 1)
+            if translated_end < 0:
+                return ("invalid iTXt chunk (translated keyword is not "
+                        "NUL-terminated)")
         elif ctype == b"sPLT":
             # sPLT is repeatable, so it is not a singleton; the only
             # ordering rule is that it must precede IDAT (issue #83).
