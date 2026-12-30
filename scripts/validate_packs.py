@@ -495,7 +495,10 @@ def _png_structure_error(data: bytes):
     is 2 bytes per PLTE entry, and iCCP carries a NUL-terminated
     non-empty profile name followed by a compression-method byte
     that must be 0 and profile data that inflates as a zlib stream
-    (issue #114; deeper ICC semantics are out of scope).
+    (issue #114; deeper ICC semantics are out of scope). The profile
+    name itself follows the PNG spec 11.3.2.3 keyword grammar: 1-79
+    bytes of printable Latin-1 with no leading, trailing or
+    consecutive spaces (issue #121).
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
@@ -735,6 +738,23 @@ def _png_structure_error(data: bytes):
                 if nul == 0:
                     return ("invalid iCCP chunk (profile name must not "
                             "be empty)")
+                # Profile name grammar (PNG spec 11.3.2.3, issue #121):
+                # 1-79 bytes of printable Latin-1 (0x20-0x7E and
+                # 0xA1-0xFF) with no leading, trailing or consecutive
+                # spaces.
+                name_bytes = payload[:nul]
+                if len(name_bytes) > 79:
+                    return (f"invalid iCCP profile name is {len(name_bytes)} "
+                            f"bytes (expected at most 79)")
+                for byte in name_bytes:
+                    if not (0x20 <= byte <= 0x7E or 0xA1 <= byte <= 0xFF):
+                        return (f"invalid iCCP profile name byte "
+                                f"0x{byte:02x} (expected printable "
+                                f"Latin-1: 0x20-0x7E or 0xA1-0xFF)")
+                if (name_bytes.startswith(b" ") or name_bytes.endswith(b" ")
+                        or b"  " in name_bytes):
+                    return ("invalid iCCP profile name (must have no "
+                            "leading, trailing or consecutive spaces)")
                 if nul + 1 >= length:
                     return ("invalid iCCP chunk (missing compression "
                             "method byte after profile name)")
