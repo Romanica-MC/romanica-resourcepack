@@ -2087,10 +2087,10 @@ def _check_shipped_texture_ref(where: str, name: str, at: str, ref: str,
 
     Only references whose basename matches a shipped PNG in the same
     namespace are checked: generated sprites (`trim_base`) and textures
-    a lower pack legitimately supplies (bell_body) are left alone, per
-    issue #20. When the basename does match, the reference is a custom
-    override and must resolve to a real PNG here or the client falls back
-    to vanilla art (issues #266, #289).
+    a lower pack legitimately supplies are left alone, per issue #20.
+    When the basename does match, the reference is a custom override and
+    must resolve to a real PNG here or the client falls back to vanilla
+    art (issues #266, #289).
     """
     paths = _texture_reference_paths(ref, palette=False)
     if any(path in entries for path in paths):
