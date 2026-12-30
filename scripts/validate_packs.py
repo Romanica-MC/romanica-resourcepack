@@ -980,7 +980,8 @@ def _ogg_structure_error(data: bytes):
     after the last comment must be present with its LSB set. Bounds
     and framing-bit only: trailing bytes after the framing byte are
     tolerated (shipped blaze files carry them) and the framing byte
-    need not equal 0x01. BOS (0x02)
+    need not equal 0x01. The vendor and comment strings must decode
+    as UTF-8 (issue #130); KEY=value grammar stays out of scope. BOS (0x02)
     marks only the first page of each logical stream; sequence numbers
     start at 0 and increment by one per page; the serial is constant for
     a logical stream; the continued-packet flag (0x01) on each page must
@@ -1237,6 +1238,16 @@ def _ogg_structure_error(data: bytes):
                         comment_count, = struct.unpack_from(
                             "<I", header_packet, cursor)
                         cursor += 4
+                        # The Vorbis I spec defines the vendor and
+                        # comment strings as UTF-8; invalid sequences
+                        # hand decoders undefined text (issue #130).
+                        try:
+                            header_packet[11:11 + vendor_len].decode(
+                                "utf-8")
+                        except UnicodeDecodeError:
+                            return (f"invalid Vorbis comment header vendor "
+                                    f"string is not valid UTF-8 in Ogg "
+                                    f"page {page} at offset {pos}")
                         for index in range(comment_count):
                             if packet_len - cursor < 4:
                                 return (f"invalid Vorbis comment "
@@ -1258,6 +1269,14 @@ def _ogg_structure_error(data: bytes):
                                         f"(comment length overruns "
                                         f"the {packet_len}-byte "
                                         f"packet)")
+                            try:
+                                header_packet[cursor:cursor + comment_len].\
+                                    decode("utf-8")
+                            except UnicodeDecodeError:
+                                return (f"invalid Vorbis comment header "
+                                        f"comment {index} is not valid "
+                                        f"UTF-8 in Ogg page {page} at "
+                                        f"offset {pos}")
                             cursor += comment_len
                         if cursor >= packet_len:
                             return (f"invalid Vorbis comment header "
