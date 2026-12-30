@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Planted-fixture reproduction for issue #71 (orphaned .png.mcmeta).
+"""Planted-fixture regressions for issues #71 and #133.
 
 Nothing in scripts/validate_packs.py checks that a *.png.mcmeta entry's
 sibling .png (same path minus .mcmeta) exists in the same pack. The
@@ -9,10 +9,11 @@ report the orphan itself, so an animated or plain {} .png.mcmeta with no
 .png passes exit 0. This is the failure that shipped once: #34 dropped
 quartz_ore.png via the asset diet and left quartz_ore.png.mcmeta behind.
 
-Every fixture below is otherwise well-formed, so the orphan is the only
-defect. Orphans must exit 1 naming the .mcmeta and its missing sibling;
-the paired control (same .png.mcmeta with its .png present) must keep
-passing exit 0.
+Every fixture below is otherwise well-formed, so the orphan or empty
+animation frame list is the only defect. Orphans must exit 1 naming the
+.mcmeta and its missing sibling; an empty animation.frames list must exit
+1 naming the field. Paired mcmeta, non-empty frames and omitted frames
+must keep passing exit 0.
 
 Run: python -m unittest tests.test_orphan_png_mcmeta -v
 """
@@ -141,6 +142,33 @@ class OrphanPngMcmetaTest(unittest.TestCase):
     def test_loose_paired_mcmeta_passes(self):
         self.assertPasses(
             run_loose({PNG: make_png(), MCMETA: {}}), "loose paired")
+
+
+class EmptyAnimationFramesTests(unittest.TestCase):
+    def test_empty_animation_frames_fail(self):
+        rc, out = run_zip({
+            PNG: make_png(),
+            MCMETA: {"animation": {"frames": []}},
+        })
+        self.assertEqual(rc, 1, f"expected exit 1, got {rc}:\n{out}")
+        self.assertIn(MCMETA, out)
+        self.assertIn("animation.frames", out)
+        self.assertIn("at least one frame", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_nonempty_animation_frames_pass(self):
+        rc, out = run_zip({
+            PNG: make_png(),
+            MCMETA: {"animation": {"frames": [0]}},
+        })
+        self.assertEqual(rc, 0, f"expected exit 0, got {rc}:\n{out}")
+
+    def test_animation_without_frames_passes(self):
+        rc, out = run_zip({
+            PNG: make_png(),
+            MCMETA: {"animation": {}},
+        })
+        self.assertEqual(rc, 0, f"expected exit 0, got {rc}:\n{out}")
 
 
 if __name__ == "__main__":

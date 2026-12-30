@@ -1948,6 +1948,11 @@ def check_png_mcmeta(where: str, entries: dict) -> None:
                 f"{where}: {name}: animation.frames must be an array, "
                 f"got {frames!r}")
             continue
+        if not frames:
+            errors.append(
+                f"{where}: {name}: animation.frames must contain at least "
+                "one frame")
+            continue
 
         def _range_error(pos, index):
             if frame_count is not None:
