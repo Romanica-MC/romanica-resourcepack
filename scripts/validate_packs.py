@@ -975,6 +975,16 @@ def _ogg_structure_error(data: bytes):
     header-packet checks. A BOS with no preceding EOS, a non-BOS page
     after EOS, and a link ending before its third header packet are
     errors.
+
+    Granule positions (issue #120): a page's granulepos (bytes 6-13,
+    signed) is the end PCM sample position of the last packet completed
+    on that page, -1 when no packet completes; within one logical
+    stream the non-(-1) positions cannot decrease (equal values pass,
+    e.g. header pages repeating 0, and -1 pages neither reset nor
+    violate monotonicity). Tracking restarts at each BOS with the
+    chained-link state. Packet-completion semantics for audio packets
+    (whether -1 is required or allowed on a given page) stay out of
+    scope - the walker only reassembles the header packets.
     """
     if not data.startswith(OGG_SIGNATURE):
         return "not an Ogg file (missing OggS header)"
@@ -985,6 +995,7 @@ def _ogg_structure_error(data: bytes):
     prev_ended_mid_packet = False
     last_page_pos = 0
     last_page_had_eos = False
+    last_granulepos = None  # last non-(-1) granulepos in the logical stream
     header_packet = bytearray()
     header_packets_done = 0  # mandatory header packets completed so far (of 3)
     while pos < len(data):
@@ -1022,6 +1033,12 @@ def _ogg_structure_error(data: bytes):
         # Stream semantics (issue #51), after this page's structural checks.
         header_type = data[pos + 5]
         serial, seq = struct.unpack_from("<II", data, pos + 14)
+        # Granule position (issue #120): bytes 6-13, the end PCM sample
+        # position of the last packet completed on the page, -1 when no
+        # packet completes. Within one logical stream these cannot
+        # decrease for pages that carry a position; a decrease hands
+        # decoders a negative duration / broken seek position.
+        granulepos, = struct.unpack_from("<q", data, pos + 6)
         segments = data[pos + OGG_PAGE_HEADER_LEN:header_end]
         is_bos = bool(header_type & OGG_FLAG_BOS)
         if page == 0:
@@ -1050,6 +1067,7 @@ def _ogg_structure_error(data: bytes):
             prev_ended_mid_packet = False
             header_packet = bytearray()
             header_packets_done = 0
+            last_granulepos = None
         is_eos = bool(header_type & OGG_FLAG_EOS)
         if seq != expected_seq:
             return (f"bad sequence number {seq} in Ogg page {page} at "
@@ -1061,6 +1079,17 @@ def _ogg_structure_error(data: bytes):
                     f"{pos} (serial {serial}, expected {link_serial} from "
                     f"the start of the logical stream: serial is constant "
                     f"per logical stream)")
+        if granulepos == -1:
+            # No packet completes on this page: no constraint, and the
+            # last position is not reset (issue #120).
+            pass
+        elif last_granulepos is not None and granulepos < last_granulepos:
+            return (f"granule position decreased in Ogg page {page} at "
+                    f"offset {pos} (granulepos {granulepos} follows "
+                    f"{last_granulepos}: within one logical stream the "
+                    f"end PCM sample position cannot decrease)")
+        else:
+            last_granulepos = granulepos
         is_continued = bool(header_type & OGG_FLAG_CONTINUED)
         if is_continued != prev_ended_mid_packet:
             return (f"continued-packet flag mismatch (continuation flag) "
