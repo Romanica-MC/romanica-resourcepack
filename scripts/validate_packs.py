@@ -134,7 +134,12 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     item model type (with per-type required fields for minecraft:model,
     minecraft:special and minecraft:select); equipment roots carry an
     optional "layers" object of layer lists whose entries have a string
-    "texture" (with optional "dyeable"/"use_player_texture" scalars);
+    "texture" (with optional "dyeable"/"use_player_texture" scalars).
+    A texture name that is overtaken by a shipped custom texture in the
+    same namespace (for example `minecraft:chainmail` while the pack ships
+    `textures/entity/equipment/humanoid/chainmail.png`) must resolve to a
+    PNG in this pack; otherwise the custom art silently loses to vanilla
+    (issue #289);
     atlas roots carry a "sources" list of typed source objects
     (minecraft: prefix optional) with per-type required fields for
     directory/single/paletted_permutations (whose "permutations" values
@@ -144,7 +149,10 @@ Checks, for loose files in the tree and for every entry inside every *.zip:
     (assets/<namespace>/textures/<path>.png, or for palettes also the
     26.3+ assets/<namespace>/textures/palettes/<path>.png): the source
     derives sprites from those inputs, so a missing one cannot load and
-    silently loses every derived sprite. Other atlas references may
+    silently loses every derived sprite. A `single` source that names a
+    texture this pack ships under the same resource location must resolve
+    that PNG: an unresolved name silently falls back to a lower pack.
+    Sources that refer to generated sprites or vanilla-only textures may
     resolve from a lower pack (vanilla), since the game merges the sprite
     sources of all active packs per atlas (issue #20). Unknown extra
     fields and unknown equipment layer keys are client-ignored and
@@ -1990,6 +1998,7 @@ def check_items(where: str, entries: dict) -> None:
 
 def check_equipment(where: str, entries: dict) -> None:
     """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    shipped_names = _shipped_texture_basename(entries)
     for name in sorted(entries):
         if not _is_definition_path(name, "equipment"):
             continue
@@ -2028,6 +2037,10 @@ def check_equipment(where: str, entries: dict) -> None:
                         f"{where}: {name}: equipment definition {at}: "
                         f"'texture' must be a string, "
                         f"got {layer.get('texture')!r}")
+                else:
+                    _check_shipped_texture_ref(
+                        where, name, at, layer["texture"], entries,
+                        "equipment definition", shipped_names)
                 if "dyeable" in layer:
                     dyeable = layer["dyeable"]
                     if not isinstance(dyeable, dict):
@@ -2046,6 +2059,50 @@ def check_equipment(where: str, entries: dict) -> None:
                         f"{where}: {name}: equipment definition {at}: "
                         f"'use_player_texture' must be a boolean, "
                         f"got {layer['use_player_texture']!r}")
+
+
+def _shipped_texture_basename(entries: dict) -> dict:
+    """Map texture basename -> shipped PNG paths, per namespace.
+
+    A resource location whose basename matches a shipped texture under a
+    different path is an override the pack cannot afford to lose: the
+    client resolves the bare name independently, so if it is missing the
+    shipped art is silently ignored in favour of vanilla (issue #289).
+    """
+    by_name = {}
+    for path in entries:
+        if not path.startswith("assets/") or not path.endswith(".png"):
+            continue
+        parts = path.split("/")
+        if len(parts) < 4 or parts[2] != "textures":
+            continue
+        by_name.setdefault((parts[1], parts[-1][:-4]), []).append(path)
+    return by_name
+
+
+def _check_shipped_texture_ref(where: str, name: str, at: str, ref: str,
+                               entries: dict, kind: str,
+                               shipped_names: dict) -> None:
+    """Flag an overridden texture name that does not resolve in-pack.
+
+    Only references whose basename matches a shipped PNG in the same
+    namespace are checked: generated sprites (`trim_base`) and textures
+    a lower pack legitimately supplies are left alone, per issue #20.
+    When the basename does match, the reference is a custom override and
+    must resolve to a real PNG here or the client falls back to vanilla
+    art (issues #266, #289).
+    """
+    paths = _texture_reference_paths(ref, palette=False)
+    if any(path in entries for path in paths):
+        return
+    ns, _, path = ref.partition(":")
+    if not path:
+        ns, path = "minecraft", ns
+    if (ns, path.rsplit("/", 1)[-1]) not in shipped_names:
+        return
+    errors.append(
+        f"{where}: {name}: {kind} {at}: texture {ref!r} does not resolve "
+        f"to a texture in this pack (expected {' or '.join(paths)})")
 
 
 def _texture_reference_paths(ref: str, *, palette: bool) -> list:
@@ -2087,6 +2144,7 @@ def _check_paletted_texture_ref(where: str, name: str, at: str, field: str,
 
 def check_atlases(where: str, entries: dict) -> None:
     """entries: name -> bytes for one pack (zip contents or loose tree)."""
+    shipped_names = _shipped_texture_basename(entries)
     for name in sorted(entries):
         if not _is_definition_path(name, "atlases"):
             continue
@@ -2145,6 +2203,11 @@ def check_atlases(where: str, entries: dict) -> None:
                         f"{where}: {name}: atlas definition {at} single: "
                         f"'resource' must be a string, "
                         f"got {source.get('resource')!r}")
+                else:
+                    _check_shipped_texture_ref(
+                        where, name, f"{at} single",
+                        source["resource"], entries,
+                        "atlas definition", shipped_names)
                 if "sprite" in source and not isinstance(source["sprite"], str):
                     errors.append(
                         f"{where}: {name}: atlas definition {at} single: "
