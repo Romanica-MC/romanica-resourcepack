@@ -155,15 +155,20 @@ class OggStreamSemanticsTest(unittest.TestCase):
             "valid multi")
 
     def test_valid_continued_packet_passes(self):
-        # Id-header packet split across a continuation boundary: page 1
-        # ends on a 255 segment; page 2 must carry CONTINUED. The first
-        # packet is reassembled across pages before the header check.
+        # Packet split across a continuation boundary: page 1 ends on a
+        # 255 segment; page 2 must carry CONTINUED. Post-#129 an
+        # identification packet cannot span pages (only a >30-byte
+        # packet can, and exactly-30 is the Vorbis I fix), so the valid
+        # continued fixture splits the comment header instead; its
+        # internals are checked on the reassembled packet.
+        long_comment = (b"\x03vorbis" + struct.pack("<I", 300)
+                        + b"v" * 300 + struct.pack("<I", 0) + b"\x01")
         self.assertOggPasses(make_ogg(
-            make_ogg_page(MID_PACKET_BODY, header_type=BOS, seq=0,
-                          segments=[255]),
-            make_ogg_page(b"rest of packet", header_type=CONTINUED, seq=1),
-            make_ogg_page(VORBIS_COMMENT, header_type=0, seq=2),
-            make_ogg_page(VORBIS_SETUP, header_type=EOS, seq=3)),
+            make_ogg_page([VORBIS_ID, long_comment[:255]],
+                          header_type=BOS, seq=0, segments=[30, 255]),
+            make_ogg_page(long_comment[255:], header_type=CONTINUED, seq=1),
+            make_ogg_page(VORBIS_SETUP, header_type=0, seq=2),
+            make_ogg_page(b"audio packet", header_type=EOS, seq=3)),
             "valid continued")
 
     # --- issue #51 planted fixtures: structurally valid, semantically bad ---

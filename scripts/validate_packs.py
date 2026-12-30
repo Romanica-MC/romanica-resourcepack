@@ -970,8 +970,9 @@ def _ogg_structure_error(data: bytes):
     (uint32 LE at offset 12) must be at least 1, the blocksize byte
     (offset 28) must have both exponents in 6..13 with blocksize_0's
     exponent not exceeding blocksize_1's (issue #99), and the framing
-    bit (offset 29) must have its LSB set; any length past 30 bytes is
-    deliberately not checked. The comment
+    bit (offset 29) must have its LSB set; the packet must be exactly
+    30 bytes (issue #129), where trailing bytes are not part of the
+    format. The comment
     header's internals are checked on the reassembled packet (issue
     #82): the uint32LE vendor length at offset 7, the uint32LE
     user-comment count after the vendor bytes, and each comment's
@@ -1140,6 +1141,15 @@ def _ogg_structure_error(data: bytes):
                         # Identification-header fixed fields (issue #70),
                         # checked on the reassembled packet; the check
                         # above guarantees at least 30 bytes are present.
+                        # The Vorbis I specification fixes the packet at
+                        # exactly 30 bytes: trailing bytes are not part
+                        # of the format (issue #129).
+                        if len(header_packet) != VORBIS_ID_HEADER_LEN:
+                            return (f"invalid Vorbis identification header "
+                                    f"length in Ogg page {page} at offset "
+                                    f"{pos} (packet is "
+                                    f"{len(header_packet)} bytes, expected "
+                                    f"exactly {VORBIS_ID_HEADER_LEN})")
                         version, = struct.unpack_from(
                             "<I", header_packet, 7)
                         if version != 0:
