@@ -499,6 +499,14 @@ def _png_structure_error(data: bytes):
     name itself follows the PNG spec 11.3.2.3 keyword grammar: 1-79
     bytes of printable Latin-1 with no leading, trailing or
     consecutive spaces (issue #121).
+
+    Payload values (issue #172): sBIT values are significant-bit
+    counts and must lie in 1..bit depth (1..8 for color type 3);
+    tRNS samples for color types 0 and 2 are stored like image
+    samples and must lie in 0..(2^bitdepth)-1; and each sPLT payload
+    is a NUL-terminated 1-79 byte palette name, a sample-depth byte
+    of 8 or 16, then entry data a multiple of the matching entry
+    size (6 bytes for depth 8, 10 for depth 16).
     """
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (bad signature)"
@@ -598,6 +606,17 @@ def _png_structure_error(data: bytes):
             if color_type == 2 and length != 6:
                 return (f"invalid tRNS chunk length {length} for color type 2 "
                         f"(expected 6)")
+            # For color types 0 and 2 the samples are stored like image
+            # samples, so each must lie in 0..(2^bitdepth)-1 (issue #172).
+            if color_type in (0, 2):
+                bit_depth = ihdr_fields[2]
+                max_sample = (1 << bit_depth) - 1
+                for sample in struct.unpack(">" + "H" * (length // 2),
+                                            payload):
+                    if sample > max_sample:
+                        return (f"invalid tRNS sample value {sample} for "
+                                f"color type {color_type} (expected 0 to "
+                                f"{max_sample} for bit depth {bit_depth})")
             if color_type == 3:
                 if not seen_plte:
                     return ("tRNS chunk must appear after PLTE for color type 3 "
@@ -730,6 +749,15 @@ def _png_structure_error(data: bytes):
                     return (f"invalid sBIT chunk length {length} for "
                             f"color type {ihdr_fields[3]} (expected "
                             f"{expected} bytes, one per channel)")
+                # Each value is a significant-bit count for one channel
+                # and must lie in 1..bit depth (1..8 for color type 3,
+                # whose entries are 8-bit) (issue #172).
+                bit_depth = ihdr_fields[2]
+                for value in payload:
+                    if not 1 <= value <= bit_depth:
+                        return (f"invalid sBIT value {value} for color "
+                                f"type {ihdr_fields[3]} (expected 1 to "
+                                f"{bit_depth})")
             elif ctype == b"iCCP":
                 nul = payload.find(b"\x00")
                 if nul < 0:
@@ -836,12 +864,37 @@ def _png_structure_error(data: bytes):
                 return ("invalid iTXt chunk (translated keyword is not "
                         "NUL-terminated)")
         elif ctype == b"sPLT":
-            # sPLT is repeatable, so it is not a singleton; the only
-            # ordering rule is that it must precede IDAT (issue #83).
-            # Payload structure stays out of scope here (issue #172).
+            # sPLT is repeatable, so it is not a singleton; it must
+            # precede IDAT (issue #83).
             if seen_idat:
                 return (f"sPLT chunk must precede IDAT (sPLT at offset "
                         f"{pos} appears after IDAT)")
+            # Payload structure (issue #172): a NUL-terminated palette
+            # name of 1-79 bytes, then a sample-depth byte of 8 or 16,
+            # then entries of 6 bytes (depth 8) or 10 bytes (depth 16).
+            nul = payload.find(b"\x00")
+            if nul < 0:
+                return ("invalid sPLT chunk (palette name is not "
+                        "NUL-terminated)")
+            if nul == 0:
+                return ("invalid sPLT chunk (palette name must not be "
+                        "empty)")
+            if nul > 79:
+                return (f"invalid sPLT chunk (palette name is {nul} bytes, "
+                        f"expected at most 79)")
+            if nul + 1 >= length:
+                return ("invalid sPLT chunk (missing sample-depth byte "
+                        "after palette name)")
+            depth = payload[nul + 1]
+            if depth not in (8, 16):
+                return (f"invalid sPLT sample depth {depth} "
+                        f"(expected 8 or 16)")
+            entry_len = 6 if depth == 8 else 10
+            if (length - nul - 2) % entry_len:
+                return (f"invalid sPLT chunk (entry data of "
+                        f"{length - nul - 2} bytes is not a multiple of "
+                        f"the {entry_len}-byte entries sample depth "
+                        f"{depth} requires)")
         elif ctype == b"IDAT":
             if idat_gap is not None:
                 return (f"non-consecutive IDAT chunk at offset {pos} "
