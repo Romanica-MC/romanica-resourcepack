@@ -136,10 +136,13 @@ class PngAncillaryPayloadsTest(unittest.TestCase):
                 f"bKGD ct{ct}")
 
     def test_valid_sbit_lengths_pass(self):
+        # sBIT must precede PLTE and IDAT (issue #83), so the ct3 fixture
+        # places it before the palette.
         for ct, n in CHANNELS.items():
             self.assertPngPasses(
-                make_png(ct, before_idat=([(b"PLTE", PLTE_1)] if ct == 3 else [])
-                         + [(b"sBIT", b"\x08" * n)]),
+                make_png(ct, before_idat=([(b"sBIT", b"\x08" * n)]
+                                          + ([(b"PLTE", PLTE_1)]
+                                             if ct == 3 else []))),
                 f"sBIT ct{ct} ({n} channels)")
 
     def test_valid_hist_lengths_pass(self):

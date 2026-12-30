@@ -299,6 +299,16 @@ PNG_SINGLETON_CHUNKS = {
     b"gAMA", b"cHRM", b"iCCP", b"sBIT", b"sRGB",
     b"bKGD", b"hIST", b"pHYs", b"tIME",
 }
+# Ancillary colour/metric chunks the PNG specification's chunk-ordering
+# table (Table 7) constrains (issue #83): gAMA, cHRM, iCCP, sBIT and sRGB
+# must precede both PLTE and IDAT; pHYs must precede IDAT (it may sit
+# between PLTE and IDAT). sPLT (not a singleton) shares the IDAT bound.
+PNG_BEFORE_PLTE_CHUNKS = frozenset({
+    b"gAMA", b"cHRM", b"iCCP", b"sBIT", b"sRGB",
+})
+PNG_BEFORE_IDAT_CHUNKS = frozenset({
+    b"gAMA", b"cHRM", b"iCCP", b"sBIT", b"sRGB", b"pHYs",
+})
 
 
 def _scanline_segments(width, height, bit_depth, color_type, interlace):
@@ -455,6 +465,12 @@ def _png_structure_error(data: bytes):
     any PLTE is an error only once a PLTE does appear), and hIST must
     follow PLTE and precede IDAT.
 
+    Chunk ordering (issue #83): per the PNG specification's chunk-
+    ordering table, gAMA, cHRM, iCCP, sBIT and sRGB must precede both
+    PLTE and IDAT, and pHYs (and sPLT, which is not a singleton) must
+    precede IDAT; pHYs and sPLT may sit between PLTE and IDAT. tIME and
+    the text chunks carry no ordering constraint and may follow IDAT.
+
     Ancillary payload shapes (issue #74): gAMA is 4 bytes, sRGB is
     1 byte with rendering intent 0-3, cHRM is 32 bytes, pHYs is
     9 bytes with unit specifier 0 or 1, tIME is 7 bytes with month
@@ -583,6 +599,12 @@ def _png_structure_error(data: bytes):
             if ctype in seen_singletons:
                 return (f"duplicate {name} chunk ({name} may appear at "
                         f"most once)")
+            if ctype in PNG_BEFORE_IDAT_CHUNKS and seen_idat:
+                return (f"{name} chunk must precede IDAT ({name} at offset "
+                        f"{pos} appears after IDAT)")
+            if ctype in PNG_BEFORE_PLTE_CHUNKS and seen_plte:
+                return (f"{name} chunk must precede PLTE ({name} at offset "
+                        f"{pos} appears after PLTE)")
             if ctype == b"bKGD":
                 if seen_idat:
                     return (f"bKGD chunk must precede IDAT (bKGD at offset "
@@ -701,6 +723,13 @@ def _png_structure_error(data: bytes):
                     return ("invalid iCCP profile data is not a valid "
                             "zlib stream")
             seen_singletons.add(ctype)
+        elif ctype == b"sPLT":
+            # sPLT is repeatable, so it is not a singleton; the only
+            # ordering rule is that it must precede IDAT (issue #83).
+            # Payload structure stays out of scope here (issue #172).
+            if seen_idat:
+                return (f"sPLT chunk must precede IDAT (sPLT at offset "
+                        f"{pos} appears after IDAT)")
         elif ctype == b"IDAT":
             if idat_gap is not None:
                 return (f"non-consecutive IDAT chunk at offset {pos} "
