@@ -21,8 +21,8 @@ superseded by this 26.4 build, whose factory-rebuild sample hashes are below.
 | --- | --- |
 | File | `Romanica_TexturePack_v2.0.2_26.4_EFFECTS.zip` |
 | Release tag | `effects-v2.0.2` (new, immutable — never the mutable `textures` tag) |
-| SHA-1 (factory sample) | `2a7e638f06896ed74d1bfbabe90d673d8abde0da` |
-| SHA-256 (factory sample) | `d6c22533131edb071e64c348190990b2b324a5ba7f843509d087b1983fd6ecaa` |
+| SHA-1 (factory sample) | `69f7aa0ecf23eefd7a3b6326ed02f384e4dfca07` |
+| SHA-256 (factory sample) | `8e21ad16a8afc9ade3ab4c483fae3abd77d3678f629abd4327a184ee602aa038` |
 | Size (factory sample) | 53,198,948 bytes (50.73 MiB) |
 | Entries | 2,514 files (same set as the original; 0 dropped) |
 
