@@ -80,6 +80,9 @@ if __name__ == "__main__":
     if "--list-dropped" in argv:
         argv = [a for a in argv if a != "--list-dropped"]
         list_dropped = True
+    if "--help" in argv or "-h" in argv:
+        print(__doc__, file=sys.stdout)
+        sys.exit(0)
     if len(argv) != 2:
         raise SystemExit(__doc__)
     build(argv[0], argv[1], list_dropped=list_dropped)

@@ -3010,4 +3010,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    argv = sys.argv[1:]
+    if "--help" in argv or "-h" in argv:
+        print(__doc__, file=sys.stdout)
+        sys.exit(0)
     sys.exit(main())
