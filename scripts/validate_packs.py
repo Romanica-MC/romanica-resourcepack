@@ -660,6 +660,13 @@ def _png_structure_error(data: bytes):
                 if length != 4:
                     return (f"invalid gAMA chunk length {length} "
                             f"(expected 4)")
+                # A zero gamma is meaningless (the PNG spec: "A gAMA
+                # chunk containing zero is meaningless but could appear
+                # by mistake") (issue #116).
+                gamma, = struct.unpack(">I", payload)
+                if gamma == 0:
+                    return ("invalid gAMA value 0 "
+                            "(a gamma of zero is meaningless)")
             elif ctype == b"sRGB":
                 if length != 1:
                     return (f"invalid sRGB chunk length {length} "
@@ -678,6 +685,17 @@ def _png_structure_error(data: bytes):
                 if payload[8] not in (0, 1):
                     return (f"invalid pHYs unit specifier {payload[8]} "
                             f"(expected 0 or 1)")
+                # With unit specifier 1 the two counts are pixels per
+                # metre, so a zero count on either axis is meaningless;
+                # the unit=0 aspect-ratio form is spec-silent and stays
+                # unchecked (issue #116).
+                if payload[8] == 1:
+                    x_count, y_count = struct.unpack_from(">II", payload)
+                    if x_count == 0 or y_count == 0:
+                        return (f"invalid pHYs count "
+                                f"({x_count}, {y_count}) pixels per metre "
+                                f"with unit specifier 1 (neither count "
+                                f"may be zero)")
             elif ctype == b"tIME":
                 if length != 7:
                     return (f"invalid tIME chunk length {length} "
@@ -716,6 +734,19 @@ def _png_structure_error(data: bytes):
                 if nul == 0:
                     return ("invalid iCCP chunk (profile name must not "
                             "be empty)")
+                # Profile name grammar (PNG spec 11.3.2.3, issue #121):
+                # 1-79 bytes of printable Latin-1 (0x20-0x7E and
+                # 0xA1-0xFF) with no leading, trailing or consecutive
+                # spaces.
+                name_bytes = payload[:nul]
+                if len(name_bytes) > 79:
+                    return (f"invalid iCCP profile name is {len(name_bytes)} bytes (expected at most 79)")
+                for byte in name_bytes:
+                    if not (0x20 <= byte <= 0x7E or 0xA1 <= byte <= 0xFF):
+                        return (f"invalid iCCP profile name byte 0x{byte:02x} (expected printable Latin-1: 0x20-0x7E or 0xA1-0xFF)")
+                if (name_bytes.startswith(b" ") or name_bytes.endswith(b" ")
+                        or b"  " in name_bytes):
+                    return "invalid iCCP profile name (must have no leading, trailing or consecutive spaces)"
                 if nul + 1 >= length:
                     return ("invalid iCCP chunk (missing compression "
                             "method byte after profile name)")
