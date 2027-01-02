@@ -109,6 +109,10 @@ def build(src: str, dst: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    argv = sys.argv[1:]
+    if "--help" in argv or "-h" in argv or len(argv) == 0:
+        print(__doc__, file=sys.stdout)
+        sys.exit(0)
+    if len(argv) != 3:
         raise SystemExit(__doc__)
     build(sys.argv[1], sys.argv[2])

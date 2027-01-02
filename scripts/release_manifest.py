@@ -205,6 +205,11 @@ def main(argv):
             stream.reconfigure(errors="backslashreplace")
         except (AttributeError, ValueError, OSError):
             pass
+    if "--help" in argv or "-h" in argv:
+        print(__doc__, file=sys.stdout)
+        sys.exit(0)
+    if len(argv) == 0:
+        raise SystemExit(__doc__)
     if argv[:1] == ["--verify"]:
         if len(argv) != 3:
             raise SystemExit(__doc__)

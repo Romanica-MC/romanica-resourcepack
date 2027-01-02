@@ -18,6 +18,7 @@ cd "$(dirname "$0")/.." || exit 1
 with_tests="${CHECK_TESTS:-0}"
 for arg in "$@"; do
   case "$arg" in
+    --help|-h) echo "usage: scripts/local-check.sh [--with-tests]" ; exit 0 ;;
     --with-tests) with_tests=1 ;;
     *)
       echo "usage: scripts/local-check.sh [--with-tests]" >&2
